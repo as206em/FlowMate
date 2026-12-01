@@ -79,8 +79,10 @@ extension TaskStore {
     /// The menu's task list: every running task (earliest started first), then the rest of Today
     /// focus whether or not a timer ever ran: in progress, overdue, due today, then pinned, in the
     /// Today page's order (done tasks left out).
-    var menuInProgressTasks: (running: [TaskItem], paused: [TaskItem]) {
-        let plan = todayPlan()
+    var menuInProgressTasks: (running: [TaskItem], paused: [TaskItem]) { menuInProgressTasks(now: Date()) }
+
+    func menuInProgressTasks(now: Date) -> (running: [TaskItem], paused: [TaskItem]) {
+        let plan = todayPlan(now: now)
         let rest = (plan.inProgress + plan.overdue + plan.dueToday + plan.focus).filter { !isRunning($0.id) }
         return (runningTasks, rest)
     }
@@ -93,13 +95,19 @@ extension TaskStore {
 
     /// The line at the top of the menu's tasks: "Today 3h 20m · 2 due · 1 overdue".
     func menuTodaySummary(now: Date = Date()) -> String {
+        "Today " + Focus.durationString(minutes: Int(trackedToday(now: now) / 60)) + menuTodaySummaryTail(now: now)
+    }
+
+    /// What follows the time in the menu's summary: " · 2 due · 1 overdue", " · 3 planned" or "".
+    /// The desktop widget shows the same line (WidgetSnapshot.summaryTail).
+    func menuTodaySummaryTail(now: Date = Date()) -> String {
         let counts = dueCounts(now: now)
-        var parts = ["Today " + Focus.durationString(minutes: Int(trackedToday(now: now) / 60))]
+        var parts: [String] = []
         if counts.dueToday > 0 { parts.append("\(counts.dueToday) due") }
         if counts.overdue > 0 { parts.append("\(counts.overdue) overdue") }
         let pinned = todayPlan(now: now).focus.count
         if counts.dueToday == 0, counts.overdue == 0, pinned > 0 { parts.append("\(pinned) planned") }
-        return parts.joined(separator: " · ")
+        return parts.map { " · " + $0 }.joined()
     }
 
     /// Where the menu's quick add goes: the last project used (remembered across launches),

@@ -18,6 +18,7 @@ cd "$(dirname "$0")"
 #   SPARKLE_PUBLIC_KEY Sparkle EdDSA public key (default: Resources/SparklePublicKey.txt)
 #   UNIVERSAL=1        build for arm64 and x86_64
 #   NO_LAUNCH=1        don't quit or open the app (CI)
+#   NO_WIDGET=1        dev builds: leave out the desktop widget (and its App Group and link scheme)
 #   BUILD_LABEL        dev builds: the name shown under "FlowMate Dev" (default: the git branch)
 # Signing identity: the Developer ID in the keychain when there is one (stable across builds, so
 # macOS keeps the Accessibility permission), else the local dev certificate.
@@ -44,6 +45,24 @@ case "$CHANNEL" in
     *) echo "CHANNEL must be 'dev' or 'production' (got '$CHANNEL')"; exit 1 ;;
 esac
 APP_BUNDLE="$APP_NAME.app"
+# Desktop widget (dev builds only for now, skip with NO_WIDGET=1). It needs a team ID: the widget
+# and the app share a folder through the App Group "<team>.<bundle id>", which only a team-signed
+# build may use. The link scheme opens tasks from the widget.
+APP_GROUP=""
+URL_SCHEME=""
+if [ "$CHANNEL" = dev ] && [ -z "$NO_WIDGET" ]; then
+    # The team is the certificate's OU (not the name's parentheses: an "Apple Development"
+    # name carries a personal ID there). A self-signed certificate has none.
+    TEAM_ID=$(security find-certificate -c "$SIGN_IDENTITY" -p 2>/dev/null \
+        | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
+        | sed -n 's/^ *organizationalUnitName *= *\([A-Z0-9]\{10\}\)$/\1/p' | head -1)
+    if [ -n "$TEAM_ID" ]; then
+        APP_GROUP="$TEAM_ID.$BUNDLE_ID"
+        URL_SCHEME="flowmate-dev"
+    else
+        echo "No team ID in '$SIGN_IDENTITY': building without the desktop widget"
+    fi
+fi
 # The process name too, so quitting one copy never quits the other
 EXECUTABLE="$APP_NAME"
 
@@ -112,6 +131,26 @@ if [ "$CHANNEL" = production ]; then
     <true/>"
 fi
 
+# The widget's shared folder and the link scheme it opens tasks with
+WIDGET_PLIST=""
+if [ -n "$APP_GROUP" ]; then
+    WIDGET_PLIST="    <key>FlowMateAppGroup</key>
+    <string>$APP_GROUP</string>
+    <key>FlowMateURLScheme</key>
+    <string>$URL_SCHEME</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>$BUNDLE_ID</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>$URL_SCHEME</string>
+            </array>
+        </dict>
+    </array>"
+fi
+
 # Create Info.plist
 cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -146,6 +185,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
     <string>FlowMate uses the microphone when you click a mic button to dictate a task's title or description.</string>
 $SPARKLE_PLIST
 $BUILD_LABEL_PLIST
+$WIDGET_PLIST
     <key>GitCommitHash</key>
     <string>$GIT_HASH</string>
     <key>BuildDate</key>
@@ -186,7 +226,16 @@ echo "Codesigning with: $SIGN_IDENTITY"
 for item in "$SPARKLE_DEST"/XPCServices/*.xpc "$SPARKLE_DEST/Autoupdate" "$SPARKLE_DEST/Updater.app" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"; do
     [ -e "$item" ] && codesign "${SIGN_FLAGS[@]}" "$item"
 done
-codesign "${SIGN_FLAGS[@]}" --entitlements entitlements.plist "$APP_BUNDLE"
+# Desktop widget, and the App Group entitlement the app needs to share its folder
+APP_ENTITLEMENTS=entitlements.plist
+if [ -n "$APP_GROUP" ]; then
+    bash Widget/build-widget.sh "$APP_BUNDLE" "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$SIGN_IDENTITY" "$APP_GROUP" "$URL_SCHEME"
+    APP_ENTITLEMENTS=.build/app-entitlements.plist
+    cp entitlements.plist "$APP_ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
+        -c "Add :com.apple.security.application-groups:0 string $APP_GROUP" "$APP_ENTITLEMENTS"
+fi
+codesign "${SIGN_FLAGS[@]}" --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --strict --verbose=2 "$APP_BUNDLE"
 
 # Verify the entitlements
