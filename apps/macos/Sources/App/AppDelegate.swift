@@ -26,7 +26,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    /// Links from the desktop widget (flowmate-dev://task/<id>, …://today)
+    /// Links from the desktop widget (flowmate://task/<id>, …://today; flowmate-dev:// in dev builds)
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             for url in urls { _ = WidgetBridge.shared.open(url) }

@@ -6,7 +6,7 @@ import WidgetKit
 // The desktop widget: "Today focus" from the menu bar dropdown. It draws the snapshot the app
 // writes into the shared App Group folder and sends its clicks back as commands
 // (Sources/Shared/WidgetSnapshot.swift, the app's side is Sources/Widget/WidgetBridge.swift).
-// Built by Widget/build-widget.sh into FlowMate Dev.app/Contents/PlugIns.
+// Built by Widget/build-widget.sh into the app's Contents/PlugIns (release and dev builds).
 
 @main
 struct FlowMateWidgets: WidgetBundle {

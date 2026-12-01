@@ -107,7 +107,7 @@ struct WidgetCommand: Codable, Equatable {
 struct WidgetSharedFolder {
     /// Info.plist key holding the App Group id (set by build-app.sh; missing in builds without the widget)
     static let groupInfoKey = "FlowMateAppGroup"
-    /// Info.plist key holding the link scheme that opens tasks ("flowmate-dev")
+    /// Info.plist key holding the link scheme that opens tasks ("flowmate", "flowmate-dev")
     static let schemeInfoKey = "FlowMateURLScheme"
     static let widgetKind = "FlowMateTodayFocus"
 

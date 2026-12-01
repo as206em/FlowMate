@@ -18,7 +18,7 @@ cd "$(dirname "$0")"
 #   SPARKLE_PUBLIC_KEY Sparkle EdDSA public key (default: Resources/SparklePublicKey.txt)
 #   UNIVERSAL=1        build for arm64 and x86_64
 #   NO_LAUNCH=1        don't quit or open the app (CI)
-#   NO_WIDGET=1        dev builds: leave out the desktop widget (and its App Group and link scheme)
+#   NO_WIDGET=1        leave out the desktop widget (and its App Group and link scheme)
 #   BUILD_LABEL        dev builds: the name shown under "FlowMate Dev" (default: the git branch)
 # Signing identity: the Developer ID in the keychain when there is one (stable across builds, so
 # macOS keeps the Accessibility permission), else the local dev certificate.
@@ -45,12 +45,13 @@ case "$CHANNEL" in
     *) echo "CHANNEL must be 'dev' or 'production' (got '$CHANNEL')"; exit 1 ;;
 esac
 APP_BUNDLE="$APP_NAME.app"
-# Desktop widget (dev builds only for now, skip with NO_WIDGET=1). It needs a team ID: the widget
-# and the app share a folder through the App Group "<team>.<bundle id>", which only a team-signed
-# build may use. The link scheme opens tasks from the widget.
+# Desktop widget (skip with NO_WIDGET=1). It needs a team ID: the widget and the app share a folder
+# through the App Group "<team>.<bundle id>", which only a team-signed build may use, so the release
+# and dev builds each get their own. The link scheme opens tasks from the widget; each channel has
+# its own so the dev widget never opens the released app.
 APP_GROUP=""
 URL_SCHEME=""
-if [ "$CHANNEL" = dev ] && [ -z "$NO_WIDGET" ]; then
+if [ -z "$NO_WIDGET" ]; then
     # The team is the certificate's OU (not the name's parentheses: an "Apple Development"
     # name carries a personal ID there). A self-signed certificate has none.
     TEAM_ID=$(security find-certificate -c "$SIGN_IDENTITY" -p 2>/dev/null \
@@ -58,7 +59,10 @@ if [ "$CHANNEL" = dev ] && [ -z "$NO_WIDGET" ]; then
         | sed -n 's/^ *organizationalUnitName *= *\([A-Z0-9]\{10\}\)$/\1/p' | head -1)
     if [ -n "$TEAM_ID" ]; then
         APP_GROUP="$TEAM_ID.$BUNDLE_ID"
-        URL_SCHEME="flowmate-dev"
+        if [ "$CHANNEL" = production ]; then URL_SCHEME="flowmate"; else URL_SCHEME="flowmate-dev"; fi
+    elif [ "$CHANNEL" = production ]; then
+        # A release without the widget would quietly drop it for everyone: stop instead
+        echo "No team ID in '$SIGN_IDENTITY': a release build needs a Developer ID (or NO_WIDGET=1)"; exit 1
     else
         echo "No team ID in '$SIGN_IDENTITY': building without the desktop widget"
     fi
