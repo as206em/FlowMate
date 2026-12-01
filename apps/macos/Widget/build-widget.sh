@@ -17,6 +17,8 @@ SDK=$(xcrun --show-sdk-path --sdk macosx)
 SWIFTC=$(xcrun --find swiftc)
 TOOLCHAIN=$(dirname "$(dirname "$(dirname "$SWIFTC")")")
 TARGET="$(uname -m)-apple-macos14.0"
+# UNIVERSAL=1 (as for the app): arm64 and x86_64 in one binary
+if [ -n "$UNIVERSAL" ]; then ARCHS=(arm64 x86_64); else ARCHS=("$(uname -m)"); fi
 
 echo "Building widget extension..."
 rm -rf "$WORK" "$APPEX"
@@ -29,12 +31,23 @@ EOF
 
 # The snapshot format is shared with the app (Sources/Shared)
 SOURCES=("$PWD"/Widget/*.swift "$PWD"/Sources/Shared/*.swift)
-xcrun swiftc -O -wmo -target "$TARGET" -sdk "$SDK" -parse-as-library -application-extension \
-    -module-name "$NAME" \
-    -Xlinker -e -Xlinker _NSExtensionMain \
-    -emit-const-values-path "$WORK/$NAME.swiftconstvalues" \
-    -Xfrontend -const-gather-protocols-file -Xfrontend "$WORK/protocols.json" \
-    "${SOURCES[@]}" -o "$APPEX/Contents/MacOS/$NAME"
+# One compile per architecture; the first also writes the constant values App Intents reads
+SLICES=()
+for ARCH in "${ARCHS[@]}"; do
+    CONST_FLAGS=()
+    if [ ${#SLICES[@]} -eq 0 ]; then
+        TARGET="$ARCH-apple-macos14.0"
+        CONST_FLAGS=(-emit-const-values-path "$WORK/$NAME.swiftconstvalues"
+                     -Xfrontend -const-gather-protocols-file -Xfrontend "$WORK/protocols.json")
+    fi
+    xcrun swiftc -O -wmo -target "$ARCH-apple-macos14.0" -sdk "$SDK" -parse-as-library -application-extension \
+        -module-name "$NAME" \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        "${CONST_FLAGS[@]}" \
+        "${SOURCES[@]}" -o "$WORK/$NAME-$ARCH"
+    SLICES+=("$WORK/$NAME-$ARCH")
+done
+lipo -create "${SLICES[@]}" -output "$APPEX/Contents/MacOS/$NAME"
 
 printf '%s\n' "${SOURCES[@]}" > "$WORK/sources.txt"
 echo "$PWD/$WORK/$NAME.swiftconstvalues" > "$WORK/constvals.txt"
