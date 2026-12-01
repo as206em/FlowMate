@@ -2,7 +2,8 @@
 # Builds the desktop widget extension (FlowMateWidget.appex) without an Xcode project
 # and drops it into an app bundle's Contents/PlugIns. build-app.sh calls it before signing the app.
 #
-#   Widget/build-widget.sh <app bundle> <app bundle id> <version> <build number> <sign identity> <app group> <url scheme>
+#   Widget/build-widget.sh <app bundle> <app bundle id> <version> <build number> <sign identity> <app group> <url scheme> \
+#       <app name> <channel> <build label>
 #
 # Steps Xcode would do for a widget target: compile (macOS 14+, app-extension safe), extract the
 # App Intents metadata the widget's buttons need, write Info.plist, sign sandboxed.
@@ -10,6 +11,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 APP_BUNDLE="$1"; APP_BUNDLE_ID="$2"; VERSION="$3"; BUILD_NUMBER="$4"; SIGN_IDENTITY="$5"; APP_GROUP="$6"; URL_SCHEME="$7"
+APP_NAME="${8:-FlowMate}"; CHANNEL="${9:-production}"; BUILD_LABEL="${10}"
 NAME="FlowMateWidget"
 APPEX="$APP_BUNDLE/Contents/PlugIns/$NAME.appex"
 WORK=".build/widget"
@@ -78,7 +80,7 @@ cat > "$APPEX/Contents/Info.plist" << EOF
     <key>CFBundleName</key>
     <string>$NAME</string>
     <key>CFBundleDisplayName</key>
-    <string>FlowMate</string>
+    <string>$APP_NAME</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
@@ -91,6 +93,10 @@ cat > "$APPEX/Contents/Info.plist" << EOF
     <string>$APP_GROUP</string>
     <key>FlowMateURLScheme</key>
     <string>$URL_SCHEME</string>
+    <key>FlowMateChannel</key>
+    <string>$CHANNEL</string>
+    <key>BuildLabel</key>
+    <string>$BUILD_LABEL</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

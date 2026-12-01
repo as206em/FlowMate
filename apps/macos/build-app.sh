@@ -233,7 +233,11 @@ done
 # Desktop widget, and the App Group entitlement the app needs to share its folder
 APP_ENTITLEMENTS=entitlements.plist
 if [ -n "$APP_GROUP" ]; then
-    bash Widget/build-widget.sh "$APP_BUNDLE" "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$SIGN_IDENTITY" "$APP_GROUP" "$URL_SCHEME"
+    # Dev widgets say so (and which branch) so they can't be mistaken for the release's
+    WIDGET_LABEL=""
+    if [ "$CHANNEL" = dev ] && [ "$BUILD_LABEL" != HEAD ]; then WIDGET_LABEL="$BUILD_LABEL"; fi
+    bash Widget/build-widget.sh "$APP_BUNDLE" "$BUNDLE_ID" "$VERSION" "$BUILD_NUMBER" "$SIGN_IDENTITY" "$APP_GROUP" "$URL_SCHEME" \
+        "$APP_NAME" "$CHANNEL" "$WIDGET_LABEL"
     APP_ENTITLEMENTS=.build/app-entitlements.plist
     cp entitlements.plist "$APP_ENTITLEMENTS"
     /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \

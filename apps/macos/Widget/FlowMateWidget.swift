@@ -21,7 +21,7 @@ struct TodayFocusWidget: Widget {
             FocusWidgetView(entry: entry)
                 .containerBackground(for: .widget) { W.canvas }
         }
-        .configurationDisplayName("Today focus")
+        .configurationDisplayName(W.isDev ? "Today focus (Dev)" : "Today focus")
         .description("Your running timers and the rest of Today focus.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
@@ -185,6 +185,8 @@ enum W {
     static let liveText = dynamic(0xC93C1B, 0xFF7A55)
     static let liveSoft = live.opacity(0.09)
     static let risk = dynamic(0xDC2626, 0xF87171)
+    /// Focus "done" violet: the DEV tag (not red or orange, which mean overdue and running)
+    static let done = dynamic(0x6D5AE6, 0xA597FF)
 
     static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -202,6 +204,14 @@ enum W {
     static func duration(_ minutes: Int) -> String { WidgetSnapshot.duration(minutes: minutes) }
 
     static let caption = Font.system(size: 10, weight: .semibold)
+
+    /// A dev build's widget (FlowMate Dev): tagged DEV so it can't be mistaken for the release's
+    static let isDev = Bundle.main.object(forInfoDictionaryKey: "FlowMateChannel") as? String == "dev"
+    /// The dev build's branch ("macos-widget-complexity"), as under the dev app's name
+    static let buildLabel: String? = {
+        guard isDev, let label = Bundle.main.object(forInfoDictionaryKey: "BuildLabel") as? String, !label.isEmpty else { return nil }
+        return label
+    }()
 
     /// Clicks outside a task row open the Today page. Each view sets exactly one widgetURL
     /// (WidgetKit leaves the result undefined with more than one).
@@ -256,7 +266,10 @@ struct SmallFocusView: View {
                     Circle().fill(W.live).frame(width: 6, height: 6)
                     Text(entry.running.count > 1 ? "\(entry.running.count) RUNNING" : "NOW")
                         .font(W.caption).tracking(0.5).foregroundColor(W.liveText)
+                        .lineLimit(1)
+                        .fixedSize()
                     Spacer()
+                    DevTag()
                     if let project = task.project { ProjectTile(project: project, size: 14) }
                 }
                 Text(task.title)
@@ -289,10 +302,14 @@ struct SmallFocusView: View {
             .widgetURL(W.link(task))
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                Text(entry.summary)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundColor(W.text2)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(entry.summary)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundColor(W.text2)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    DevTag()
+                }
                 Spacer(minLength: 4)
                 if let next = entry.focus.first {
                     Text("TODAY FOCUS").font(W.caption).tracking(0.5).foregroundColor(W.text3)
@@ -348,11 +365,21 @@ struct ListFocusView: View {
             ForEach(running) { RunningRow(task: $0, entry: entry) }
             ForEach(focus) { TaskRow(task: $0, entry: entry) }
             Spacer(minLength: 0)
-            if hidden > 0 && showsCaption {
-                Text("+\(hidden) more in Today")
-                    .font(.system(size: 11))
-                    .foregroundColor(W.text3)
-                    .padding(.horizontal, 8)
+            if showsCaption && (hidden > 0 || W.buildLabel != nil) {
+                HStack(spacing: 6) {
+                    if hidden > 0 {
+                        Text("+\(hidden) more in Today")
+                    }
+                    Spacer(minLength: 4)
+                    if let label = W.buildLabel {
+                        Text("Dev · \(label)")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundColor(W.text3)
+                .padding(.horizontal, 8)
             }
         }
         .widgetURL(W.todayLink)
@@ -367,6 +394,7 @@ struct ListFocusView: View {
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundColor(entry.showsOverdue ? W.risk : W.text2)
                 .lineLimit(1)
+            DevTag()
             Spacer()
             if !entry.running.isEmpty {
                 Button(intent: PauseAllIntent()) {
@@ -440,6 +468,22 @@ struct TaskRow: View {
                 .foregroundColor(W.text3)
         }
         .padding(.horizontal, 8)
+    }
+}
+
+/// "DEV" on a dev build's widget; nothing on the release's
+struct DevTag: View {
+    var body: some View {
+        if W.isDev {
+            Text("DEV")
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.5)
+                .foregroundColor(W.done)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(W.done.opacity(0.14)))
+                .fixedSize()
+        }
     }
 }
 
