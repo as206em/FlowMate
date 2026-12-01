@@ -6,6 +6,15 @@
     <description>FlowMate updates</description>
     <language>en</language>
     <item>
+      <title>Version 1.1.17</title>
+      <pubDate>Tue, 01 Dec 2026 19:41:15 +0000</pubDate>
+      <sparkle:version>202612011932</sparkle:version>
+      <sparkle:shortVersionString>1.1.17</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[## What's Changed<br>* Desktop widget: Today focus with live timers by @as206em in https://github.com/as206em/FlowMate/pull/16<br><br><br>**Full Changelog**: https://github.com/as206em/FlowMate/compare/v1.1.16...v1.1.17]]></description>
+      <enclosure url="https://github.com/as206em/FlowMate/releases/download/v1.1.17/FlowMate-1.1.17.zip" length="12046533" type="application/octet-stream" sparkle:edSignature="aJl3yKd1eiPidk/yah+tolKj0c3cR0mOaKhWj4V7rjA1zn/oxDUzLIk/ELtRaEQO+eKZRnkwqQ4EvBQFJZ//Dw=="/>
+    </item>
+    <item>
       <title>Version 1.1.16</title>
       <pubDate>Sun, 15 Nov 2026 07:20:46 +0000</pubDate>
       <sparkle:version>202611150713</sparkle:version>
