@@ -19,8 +19,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             TaskNotifications.shared.start(store: TaskStore.shared)
             // Temporary local MCP server so an agent can manage tasks until there is a backend
             MCPServer.shared.start(store: TaskStore.shared)
+            // The desktop widget: its snapshot of Today focus and its start / pause clicks
+            WidgetBridge.shared.start(store: TaskStore.shared)
             // Sparkle: automatic update checks (packaged app only)
             UpdateService.shared.start()
+        }
+    }
+
+    /// Links from the desktop widget (flowmate://task/<id>, …://today; flowmate-dev:// in dev builds)
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            for url in urls { _ = WidgetBridge.shared.open(url) }
         }
     }
 

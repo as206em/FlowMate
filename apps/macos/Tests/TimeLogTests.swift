@@ -244,9 +244,12 @@ final class TimeLogTests: XCTestCase {
         let (store, pid) = await makeStore()
         let id = store.addTask(title: "A", projectId: pid, now: t0)!
         let sprint = store.sprint
-        store.addTimeEntry(taskId: id, start: sprint.startDate.addingTimeInterval(3600), end: sprint.startDate.addingTimeInterval(7200), now: at(500))
-        store.addTimeEntry(taskId: id, start: sprint.startDate.addingTimeInterval(-7200), end: sprint.startDate.addingTimeInterval(-3600), now: at(500))
-        XCTAssertEqual(store.trackedInSprint(projectId: pid, now: at(500)), 3600, "only the sprint's days")
+        // "Now" follows the sprint (which starts on the real date): a fixed date fell before the
+        // sprint once the calendar passed it, and the entries were refused as being in the future
+        let now = sprint.startDate.addingTimeInterval(3 * 3600)
+        store.addTimeEntry(taskId: id, start: sprint.startDate.addingTimeInterval(3600), end: sprint.startDate.addingTimeInterval(7200), now: now)
+        store.addTimeEntry(taskId: id, start: sprint.startDate.addingTimeInterval(-7200), end: sprint.startDate.addingTimeInterval(-3600), now: now)
+        XCTAssertEqual(store.trackedInSprint(projectId: pid, now: now), 3600, "only the sprint's days")
     }
 
     // MARK: - Completion date
