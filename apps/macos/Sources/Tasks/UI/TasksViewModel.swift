@@ -10,13 +10,21 @@ final class TasksViewModel: ObservableObject {
         case overview
         /// The tasks, grouped (Sprint grouping shows the sprint plan, see `showsSprintPlan`)
         case list
+        /// Milestones: the project's roadmap, or in All projects every project's (RoadmapViews)
+        case roadmap
+        case principles
 
         var title: String {
             switch self {
             case .overview: return "Overview"
             case .list: return "Tasks"
+            case .roadmap: return "Roadmap"
+            case .principles: return "Principles"
             }
         }
+
+        /// The tab shows task rows (selection, keyboard, composers)
+        var showsTasks: Bool { self == .list }
     }
 
     /// A text field a shortcut wants focused (⌘N, ⇧⌘N, ⌘F, the palette's New project). The id
@@ -81,6 +89,11 @@ final class TasksViewModel: ObservableObject {
     @Published var showingTypesManager = false
     /// The Save view sheet (new, or renaming one)
     @Published var savingView: SaveViewRequest?
+    /// The milestone sheet (a new milestone, or editing one)
+    @Published var milestoneEditor: MilestoneEditRequest?
+    /// The milestone being dragged on a roadmap screen, and the drop spot under it
+    @Published var draggingMilestone: MilestoneDrag?
+    @Published var milestoneDropKey: String?
     /// The tab on screen. Each scope remembers its own (`tabByScope`), so a project opens on its last tab.
     @Published var tab: Tab = .list {
         didSet {
@@ -202,8 +215,8 @@ final class TasksViewModel: ObservableObject {
     static func tabs(in scope: TaskScope) -> [Tab] {
         switch scope {
         case .today: return []
-        case .all: return [.overview, .list]
-        case .project: return [.list]
+        case .all: return [.overview, .list, .roadmap, .principles]
+        case .project: return [.list, .roadmap]
         }
     }
 
@@ -309,6 +322,24 @@ final class TasksViewModel: ObservableObject {
     }
 
     var isPanelOpen: Bool { openTaskId != nil || openDetail != nil }
+
+    /// All projects › Roadmap (sidebar › Roadmaps).
+    func showRoadmaps() {
+        select(.all)
+        tab = .roadmap
+    }
+
+    /// All projects › Principles
+    func showPrinciples() {
+        select(.all)
+        tab = .principles
+    }
+
+    /// A project's Roadmap tab.
+    func showRoadmap(of projectId: UUID) {
+        select(.project(projectId))
+        tab = .roadmap
+    }
 
     /// All projects › Overview (⌘K "Go to Overview").
     func showOverview() {
@@ -480,7 +511,7 @@ final class TasksViewModel: ObservableObject {
             shown = Set(visibleTasks(store, includingCollapsed: true).map(\.id))
         } else {
             switch effectiveTab {
-            case .overview: return
+            case .overview, .roadmap, .principles: return
             case .list:
                 shown = Set(visibleTasks(store, includingCollapsed: true).map(\.id))
                 if showsSprintPlan {
@@ -532,7 +563,7 @@ final class TasksViewModel: ObservableObject {
             var tasks = store.filtered(store.tasks(in: scope), by: filter)
             if !filter.sprintSlots.contains(.closed) { tasks.removeAll { $0.sprintSlot == .closed } }
             return store.groups(tasks, by: grouping, in: scope).map(\.id)
-        case .overview:
+        case .overview, .roadmap, .principles:
             return nil
         }
     }
@@ -730,7 +761,7 @@ final class TasksViewModel: ObservableObject {
             // Grouped by label a task can be under several groups; ↑/↓ visit it once
             var seen = Set<UUID>()
             return listGroups(store, now: now).filter { includingCollapsed || !isCollapsed($0.id) }.flatMap(\.tasks).filter { seen.insert($0.id).inserted }
-        case .overview:
+        case .overview, .roadmap, .principles:
             return []
         }
     }
@@ -1116,7 +1147,7 @@ final class TasksViewModel: ObservableObject {
         case .list:
             guard let group = listGroups(store).first(where: \.acceptsDrop) else { return nil }
             return Self.listComposerKey(group.id)
-        case .overview:
+        case .overview, .roadmap, .principles:
             return nil
         }
     }
@@ -1127,7 +1158,7 @@ final class TasksViewModel: ObservableObject {
     /// long the group is.
     func startNewTask(_ store: TaskStore) {
         closePanel()
-        if effectiveTab == .overview, !scope.isToday { tab = .list }
+        if !effectiveTab.showsTasks, !scope.isToday { tab = .list }
         if let key = defaultComposerKey(store) {
             let group = String(key.dropFirst("composer-".count))
             if isCollapsed(group) { toggleGroup(group) }

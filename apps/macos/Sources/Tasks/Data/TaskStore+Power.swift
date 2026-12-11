@@ -212,7 +212,8 @@ extension TaskStore {
             priority: parent.priority,
             title: subtask.title,
             createdAt: now,
-            sortIndex: sortIndex(after: taskId)
+            sortIndex: sortIndex(after: taskId),
+            milestoneId: parent.milestoneId
         )
         mutate("Convert to task") { ws in
             guard let i = ws.tasks.firstIndex(where: { $0.id == taskId }) else { return }

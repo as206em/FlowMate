@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Renders a task description: headings, paragraphs, lists, togglable checklists, quotes and code blocks.
 struct MarkdownPreview: View {
+    @EnvironmentObject private var store: TaskStore
     let markdown: String
     /// Called with the 0-based source line of a clicked checklist item
     let toggleLine: (Int) -> Void
@@ -23,6 +24,7 @@ struct MarkdownPreview: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .modifier(MentionOpener())
     }
 
     @ViewBuilder
@@ -76,9 +78,8 @@ struct MarkdownPreview: View {
     }
 
     private func inline(_ text: String, font: Font = .system(size: size), color: Color = Focus.text) -> some View {
-        Text(MarkdownBlocks.inline(text))
+        MentionRendering.view(text, store: store, lineSpacing: Self.lineSpacing)
             .font(font)
-            .lineSpacing(Self.lineSpacing)
             .foregroundColor(color)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

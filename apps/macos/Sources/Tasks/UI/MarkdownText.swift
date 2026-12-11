@@ -79,7 +79,7 @@ enum MarkdownBlocks {
 
     /// Inline runs (**bold**, *italic*, `code`, [link](https://…)) as an AttributedString styled for the preview.
     /// Only http(s) links stay clickable.
-    static func inline(_ text: String) -> AttributedString {
+    static func inline(_ text: String, keepingMentions: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard var result = try? AttributedString(markdown: text, options: options) else {
             return AttributedString(text)
@@ -90,6 +90,7 @@ enum MarkdownBlocks {
                 result[run.range].backgroundColor = Focus.sidebar
             }
             if let url = run.link {
+                if keepingMentions, Mention(url: url) != nil { continue }
                 if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                     result[run.range].foregroundColor = Focus.liveText
                     result[run.range].underlineStyle = .single

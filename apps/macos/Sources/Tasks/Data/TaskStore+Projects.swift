@@ -38,6 +38,11 @@ extension TaskStore {
     }
 
     /// Markdown description
+    /// All projects › Principles (Markdown)
+    func setPrinciples(_ text: String) {
+        mutate("Edit principles", coalesce: "principles") { $0.principles = text }
+    }
+
     func setProjectNotes(_ id: UUID, _ notes: String) {
         mutate("Edit description", coalesce: "project-notes-\(id)") { ws in
             guard let i = ws.projects.firstIndex(where: { $0.id == id }) else { return }

@@ -145,6 +145,7 @@ final class TaskStore: ObservableObject {
                 } else {
                     persistenceIssue = nil
                 }
+                blockSavesIfNewer()
             } else {
                 workspace = Workspace.sample().migrated()
                 persistenceIssue = nil
@@ -184,8 +185,22 @@ final class TaskStore: ObservableObject {
         workspace = stored.migrated()
         savesBlocked = false
         persistenceIssue = nil
+        blockSavesIfNewer()
         clearUndoHistory()
         isLoaded = true
+    }
+
+    /// Data from a newer FlowMate is read-only: saving it here would drop what this build
+    /// doesn't know (and sync would spread that). The banner asks for an update.
+    private func blockSavesIfNewer() {
+        guard workspace.isFromNewerApp else { return }
+        savesBlocked = true
+        hasUnsavedChanges = false
+        persistenceIssue = PersistenceIssue(
+            kind: .newerVersion,
+            detail: "Data version \(workspace.schemaVersion); this FlowMate reads up to \(Workspace.currentSchemaVersion).",
+            fileURL: nil
+        )
     }
 
     /// The data file, for "Show file" (nil when the repository isn't a local file).
@@ -203,12 +218,15 @@ final class TaskStore: ObservableObject {
             await load()
         case .loadFailed, .recoveredFromBackup:
             persistenceIssue = nil
+        case .newerVersion:
+            // After an update the app relaunches; a reload here only helps if the data changed
+            await load()
         }
     }
 
     /// Hides the banner (load notices only; a failed save stays until a save works).
     func dismissPersistenceIssue() {
-        guard let issue = persistenceIssue, issue.kind != .saveFailed else { return }
+        guard let issue = persistenceIssue, issue.kind != .saveFailed, issue.kind != .newerVersion else { return }
         persistenceIssue = nil
     }
 
@@ -308,6 +326,8 @@ final class TaskStore: ObservableObject {
         copy.normalizeLabels()
         // Tasks carry only types that exist; closed tasks drop their Next best nudges
         copy.normalizeTypes()
+        // Roadmaps keep one Now each; tasks only point at their own project's milestones
+        copy.normalizeMilestones()
         // Preferences forget deleted projects and tasks (last project, Keep answers, sleep prompt)
         copy.normalizePreferences()
         // The sprint chart remembers what the sprint planned each day

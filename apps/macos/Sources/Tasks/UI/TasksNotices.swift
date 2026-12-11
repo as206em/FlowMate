@@ -31,10 +31,16 @@ struct PersistenceBanner: View {
                 title: issue.title,
                 message: compact ? nil : issue.message,
                 primaryTitle: retryTitle(issue),
-                primaryAction: { Task { await store.retryPersistence() } },
+                primaryAction: {
+                    if issue.kind == .newerVersion {
+                        UpdateService.shared.checkForUpdates()
+                    } else {
+                        Task { await store.retryPersistence() }
+                    }
+                },
                 secondaryTitle: issue.fileURL == nil ? nil : "Show file",
                 secondaryAction: { DataFileReveal.reveal(issue.fileURL) },
-                dismiss: issue.kind == .saveFailed ? nil : { store.dismissPersistenceIssue() }
+                dismiss: issue.kind == .saveFailed || issue.kind == .newerVersion ? nil : { store.dismissPersistenceIssue() }
             )
             .help(issue.detail)
         }
@@ -45,6 +51,7 @@ struct PersistenceBanner: View {
         case .saveFailed: return "Retry"
         case .loadFailed: return store.savesBlocked ? "Retry" : nil
         case .recoveredFromBackup: return nil
+        case .newerVersion: return "Check for updates"
         }
     }
 }

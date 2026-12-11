@@ -36,6 +36,8 @@ struct PersistenceIssue: Equatable {
         case loadFailed
         /// The file couldn't be read; the last good copy was loaded instead.
         case recoveredFromBackup
+        /// A newer FlowMate saved the data: shown read-only, nothing saved, until an update
+        case newerVersion
     }
 
     var kind: Kind
@@ -49,6 +51,7 @@ struct PersistenceIssue: Equatable {
         case .saveFailed: return "Couldn't save your tasks"
         case .loadFailed: return "Couldn't read your tasks file"
         case .recoveredFromBackup: return "Your tasks file couldn't be read"
+        case .newerVersion: return "Update FlowMate to edit your tasks"
         }
     }
 
@@ -62,6 +65,8 @@ struct PersistenceIssue: Equatable {
                 : "FlowMate started with no data. The damaged file was kept next to it, so nothing was lost."
         case .recoveredFromBackup:
             return "FlowMate loaded the last good copy instead. Nothing was overwritten."
+        case .newerVersion:
+            return "Your tasks were saved by a newer version of FlowMate. You can look, but changes aren't saved or synced until you update, so nothing the newer version added is lost."
         }
     }
 }

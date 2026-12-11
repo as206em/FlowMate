@@ -341,7 +341,7 @@ final class NextBestTests: XCTestCase {
          "runningTimers":{}, "timeEntries":[]}
         """
         let ws = try LocalJSONWorkspaceRepository.makeDecoder().decode(Workspace.self, from: Data(json.utf8)).migrated(now: t0)
-        XCTAssertEqual(ws.schemaVersion, 14)
+        XCTAssertEqual(ws.schemaVersion, 15)
         XCTAssertEqual(ws.taskTypes, TaskType.defaults)
         XCTAssertNil(ws.tasks[0].typeId)
         XCTAssertEqual(ws.tasks[0].nudge, 0)

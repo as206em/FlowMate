@@ -29,6 +29,9 @@ struct TaskInspector: View {
                         }
                         .help("How valuable this task is, 1–10. Inherit uses its project's. Its type's impact is averaged in for Next best.")
                     }
+                    if !store.milestoneChoices(for: task).isEmpty {
+                        property("Milestone") { milestonePicker }
+                    }
                     property("Project") { projectPicker }
                 }
                 .padding(.top, 16)
@@ -128,6 +131,20 @@ struct TaskInspector: View {
             icon: { FocusPriorityBars(level: $0.focusLevel) },
             accessibilityName: "Priority"
         )
+    }
+
+    /// The roadmap milestone it counts toward (the project's unreached ones)
+    private var milestonePicker: some View {
+        FocusPicker(
+            options: [nil] + store.milestoneChoices(for: task).map { Optional($0.id) },
+            selection: Binding(get: { task.milestoneId }, set: { store.setMilestone([task.id], $0) }),
+            title: { id in
+                guard let id, let m = store.milestone(id, in: task.projectId) else { return "None" }
+                return m.isReached ? "\(m.title) (reached)" : "\(m.title) · \(m.stage.title)"
+            }
+        )
+        .help("The roadmap milestone this task counts toward")
+        .accessibilityLabel("Milestone")
     }
 
     /// Moves the task to another project. 

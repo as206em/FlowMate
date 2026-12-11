@@ -111,6 +111,8 @@ struct MarkdownEditor: NSViewRepresentable {
     let proxy: MarkdownEditorProxy
     /// Esc inside the editor
     var onEscape: () -> Void = {}
+    /// The @ suggestions; nil turns mentions off
+    var mentions: MentionController? = nil
 
     static let font = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
 
@@ -143,6 +145,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.onEscape = onEscape
         textView.onLayout = { [weak coordinator = context.coordinator] in coordinator?.measure() }
         textView.string = text
+        context.coordinator.styleMentions()
         textView.setAccessibilityLabel("Description (Markdown)")
         proxy.textView = textView
         context.coordinator.textView = textView
@@ -160,6 +163,7 @@ struct MarkdownEditor: NSViewRepresentable {
             textView.string = text
             let length = (text as NSString).length
             textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+            context.coordinator.styleMentions()
         }
     }
 
@@ -174,7 +178,42 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView else { return }
             parent.text = textView.string
             measure()
+            styleMentions()
+            parent.mentions?.update(from: textView)
         }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView else { return }
+            parent.mentions?.update(from: textView)
+        }
+
+        /// While the @ suggestions are open, the arrows, ↩, ⇥ and Esc drive them
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard let mentions = parent.mentions, mentions.isActive else { return false }
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)): mentions.move(-1)
+            case #selector(NSResponder.moveDown(_:)): mentions.move(1)
+            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): mentions.choose()
+            case #selector(NSResponder.cancelOperation(_:)): mentions.dismiss()
+            default: return false
+            }
+            return true
+        }
+
+        /// Mentions read as `@Name` in color with their long `(flowmate://…)` part faded
+        func styleMentions() {
+            guard let textView, let layout = textView.layoutManager else { return }
+            let ns = textView.string as NSString
+            let all = NSRange(location: 0, length: ns.length)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
+            guard ns.range(of: "](flowmate://").location != NSNotFound else { return }
+            for match in Self.mentionPattern.matches(in: textView.string, range: all) {
+                layout.addTemporaryAttribute(.foregroundColor, value: NSColor(hex: 0x6D28D9), forCharacterRange: match.range(at: 1))
+                layout.addTemporaryAttribute(.foregroundColor, value: NSColor(hex: 0xC4C4CC), forCharacterRange: match.range(at: 2))
+            }
+        }
+
+        private static let mentionPattern = try! NSRegularExpression(pattern: #"(\[@[^\]\n]*\])(\(flowmate://[^)\s]*\))"#)
 
         func textDidBeginEditing(_ notification: Notification) { parent.isFocused = true }
         func textDidEndEditing(_ notification: Notification) { parent.isFocused = false }

@@ -36,7 +36,9 @@ struct Workspace: Codable, Equatable, Sendable {
     ///     projects, milestones and tasks, Next best nudges (TaskItem.nudge, nudgeRun, topPinnedAt)
     ///     and the sprint's mix target (SprintState.reachTargetPercent). Older files get the
     ///     default types; nothing else to convert.
-    static let currentSchemaVersion = 14
+    /// 15: a roadmap per project (Project.milestones) and the milestone a task counts toward
+    ///     (TaskItem.milestoneId). Older files decode with none; nothing to convert.
+    static let currentSchemaVersion = 15
 
     var schemaVersion: Int
     var projects: [Project]
@@ -65,6 +67,8 @@ struct Workspace: Codable, Equatable, Sendable {
     var savedViews: [SavedView]
     /// Kinds of task every project shares (Build, Customers, Sales…), in the Types sheet's order
     var taskTypes: [TaskType]
+    /// Principles every project follows (All projects › Principles), in Markdown
+    var principles: String
 
     init(
         schemaVersion: Int = Workspace.currentSchemaVersion,
@@ -80,7 +84,8 @@ struct Workspace: Codable, Equatable, Sendable {
         upcomingGoals: [Int: String] = [:],
         labels: [TaskLabel] = [],
         savedViews: [SavedView] = [],
-        taskTypes: [TaskType] = TaskType.defaults
+        taskTypes: [TaskType] = TaskType.defaults,
+        principles: String = ""
     ) {
         self.schemaVersion = schemaVersion
         self.projects = projects
@@ -96,9 +101,14 @@ struct Workspace: Codable, Equatable, Sendable {
         self.labels = labels
         self.savedViews = savedViews
         self.taskTypes = taskTypes
+        self.principles = principles
     }
 
     static let empty = Workspace()
+
+    /// Saved by a newer FlowMate. This build doesn't know all of its fields, and saving or syncing
+    /// it would drop them, so it's shown read-only until FlowMate is updated.
+    var isFromNewerApp: Bool { schemaVersion > Workspace.currentSchemaVersion }
 
     /// Upgrades older stored data to the current schema and drops dangling references.
     func migrated(now: Date = Date()) -> Workspace {
@@ -129,7 +139,8 @@ struct Workspace: Codable, Equatable, Sendable {
         let liftSprints = ws.schemaVersion < 13
         // 14: the default task types, once (a newer file with none left had them deleted)
         if ws.schemaVersion < 14, ws.taskTypes.isEmpty { ws.taskTypes = TaskType.defaults }
-        ws.schemaVersion = Workspace.currentSchemaVersion
+        // A newer app's data keeps its version, so the store knows not to save over it
+        ws.schemaVersion = max(ws.schemaVersion, Workspace.currentSchemaVersion)
 
         let projectIds = Set(ws.projects.map(\.id))
         ws.tasks.removeAll { !projectIds.contains($0.projectId) }
@@ -142,6 +153,7 @@ struct Workspace: Codable, Equatable, Sendable {
         ws.reconcileTrackedTime(now: now)
         ws.normalizeLabels()
         ws.normalizeTypes()
+        ws.normalizeMilestones()
         if addStats { ws.addPastSprintStats() }
         if liftSprints { ws.liftProjectSprints() }
         return ws
@@ -282,9 +294,24 @@ struct Workspace: Codable, Equatable, Sendable {
         }
     }
 
+    /// Keeps roadmaps consistent: each project's milestones in shape (MilestoneRules), and tasks
+    /// only point at a milestone of their own project.
+    mutating func normalizeMilestones() {
+        var owner: [UUID: UUID] = [:]
+        for i in projects.indices {
+            let list = MilestoneRules.normalized(projects[i].milestones)
+            if list != projects[i].milestones { projects[i].milestones = list }
+            for m in list { owner[m.id] = projects[i].id }
+        }
+        for i in tasks.indices {
+            guard let id = tasks[i].milestoneId else { continue }
+            if owner[id] != tasks[i].projectId { tasks[i].milestoneId = nil }
+        }
+    }
+
     // Running timers are stored as {"<uuid>": "<date>"} so the JSON stays readable.
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, projects, tasks, runningTimers, timeEntries, preferences, sprint, pastSprints, upcomingCount, sprintScope, upcomingGoals, labels, savedViews, taskTypes
+        case schemaVersion, projects, tasks, runningTimers, timeEntries, preferences, sprint, pastSprints, upcomingCount, sprintScope, upcomingGoals, labels, savedViews, taskTypes, principles
     }
 
     init(from decoder: Decoder) throws {
@@ -310,6 +337,8 @@ struct Workspace: Codable, Equatable, Sendable {
         savedViews = c.decodeLossyArray(.savedViews)
         // Schema 13 and older: none (migrated() adds the defaults)
         taskTypes = c.decodeLossyArray(.taskTypes)
+        // Schema 14 and older: none
+        principles = c.decode(.principles, or: "")
     }
 
     func encode(to encoder: Encoder) throws {
@@ -329,6 +358,7 @@ struct Workspace: Codable, Equatable, Sendable {
         try c.encode(labels, forKey: .labels)
         try c.encode(savedViews, forKey: .savedViews)
         try c.encode(taskTypes, forKey: .taskTypes)
+        if !principles.isEmpty { try c.encode(principles, forKey: .principles) }
     }
 }
 
