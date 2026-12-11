@@ -61,12 +61,28 @@ struct TasksSidebar: View {
                 }
             }
 
-            FocusSidebarItem(selected: model.sidebarSelection == .all, focused: model.sidebarCursor == .all, action: { model.select(.all) }) {
+            FocusSidebarItem(selected: model.sidebarSelection == .all && model.effectiveTab != .roadmap && model.effectiveTab != .principles, focused: model.sidebarCursor == .all, action: { model.select(.all) }) {
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
                 Text("All projects").frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            FocusSidebarItem(selected: model.sidebarSelection == .all && model.effectiveTab == .roadmap, action: { model.showRoadmaps() }) {
+                Image(systemName: "flag")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                Text("Roadmaps").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .help("Every project's milestones on one timeline")
+
+            FocusSidebarItem(selected: model.sidebarSelection == .all && model.effectiveTab == .principles, action: { model.showPrinciples() }) {
+                Image(systemName: "text.book.closed")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                Text("Principles").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .help("The principles every project follows")
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {

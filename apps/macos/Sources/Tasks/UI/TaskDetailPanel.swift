@@ -280,6 +280,7 @@ struct SidePanelTitleEditor: View {
 
 /// Description with Write / Preview tabs and the Markdown toolbar (task and project panels).
 struct MarkdownDescriptionSection: View {
+    var title = "Description"
     let text: String
     /// Shows a mic button (Settings › Dictation) when set
     var dictationId: String? = nil
@@ -297,11 +298,13 @@ struct MarkdownDescriptionSection: View {
     @State private var editorFocused = false
     @State private var editorHeight: CGFloat = 250
     @State private var proxy = MarkdownEditorProxy()
+    @StateObject private var mentions = MentionController()
+    @EnvironmentObject private var store: TaskStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Description").font(Focus.body.weight(.semibold)).foregroundColor(Focus.text)
+                Text(title).font(Focus.body.weight(.semibold)).foregroundColor(Focus.text)
                 Spacer()
                 HStack(spacing: 5) {
                     MarkdownMark()
@@ -321,9 +324,12 @@ struct MarkdownDescriptionSection: View {
                         height: $editorHeight,
                         placeholder: placeholder,
                         proxy: proxy,
-                        onEscape: onEscape
+                        onEscape: onEscape,
+                        mentions: mentions
                     )
                     .frame(height: max(minHeight, editorHeight))
+                    .anchorPreference(key: MentionEditorAnchor.self, value: .bounds) { $0 }
+                    .onAppear { mentions.store = store }
                     .onAppear { DispatchQueue.main.async { proxy.focus() } }
                 } else {
                     MarkdownPreview(markdown: text) { line in
@@ -344,6 +350,20 @@ struct MarkdownDescriptionSection: View {
                 RoundedRectangle(cornerRadius: Focus.radiusPanel)
                     .strokeBorder(writing && editorFocused ? Focus.lineStrong : Focus.hairline, lineWidth: 1)
             )
+            // The @ suggestions sit outside the clipped box so they can hang below it
+            .overlayPreferenceValue(MentionEditorAnchor.self) { anchor in
+                GeometryReader { geo in
+                    if writing, mentions.isActive, let anchor {
+                        let editor = geo[anchor]
+                        MentionPopup(controller: mentions)
+                            .offset(x: min(editor.minX + mentions.caret.minX, max(0, geo.size.width - 360)),
+                                    y: mentions.opensAbove
+                                        ? editor.minY + mentions.caret.minY - 4 - mentions.popupHeight
+                                        : editor.minY + mentions.caret.maxY + 4)
+                    }
+                }
+            }
+            .zIndex(1)
             if let dictationId { DictationStatusLine(targetId: dictationId) }
         }
         .onAppear {
@@ -399,6 +419,12 @@ struct MarkdownDescriptionSection: View {
     private var toolbarSeparator: some View {
         Rectangle().fill(Focus.hairline).frame(width: 1, height: 16).padding(.horizontal, 4)
     }
+}
+
+/// Where the Markdown editor is, for placing the @ suggestions
+struct MentionEditorAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>?
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
 /// 28pt toolbar button; Write/Preview show a raised selected state.

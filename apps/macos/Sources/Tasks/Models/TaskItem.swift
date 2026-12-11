@@ -124,6 +124,8 @@ struct TaskItem: Identifiable, Codable, Equatable, Sendable {
     var nudgeRun: Int
     /// Sent to the top of Next best on this day (midnight); a pin from an earlier day has expired.
     var topPinnedAt: Date?
+    /// The milestone of its project's roadmap it counts toward, or nil
+    var milestoneId: UUID?
 
     init(
         id: UUID = UUID(),
@@ -150,7 +152,8 @@ struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         impact: Int? = nil,
         nudge: Int = 0,
         nudgeRun: Int = 0,
-        topPinnedAt: Date? = nil
+        topPinnedAt: Date? = nil,
+        milestoneId: UUID? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -178,6 +181,7 @@ struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         self.nudge = nudge
         self.nudgeRun = nudgeRun
         self.topPinnedAt = topPinnedAt
+        self.milestoneId = milestoneId
     }
 
     /// Send up, Send down or Send to top changed where Next best puts it.
@@ -198,7 +202,7 @@ struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         case id, projectId, sprintSlot, statusId, statusCategory, priority, title, notes, subtasks
         case dueDate, expectedMinutes, spentSeconds, createdAt, updatedAt, completedAt, sortIndex, closedSprintNumber
         case focusDate, focusIndex, labelIds, laterSprint
-        case typeId, impact, nudge, nudgeRun, topPinnedAt
+        case typeId, impact, nudge, nudgeRun, topPinnedAt, milestoneId
     }
 
     private enum LegacyKeys: String, CodingKey { case status }
@@ -246,5 +250,6 @@ struct TaskItem: Identifiable, Codable, Equatable, Sendable {
         nudge = c.decode(.nudge, or: 0)
         nudgeRun = c.decode(.nudgeRun, or: 0)
         topPinnedAt = c.decodeOptional(.topPinnedAt)
+        milestoneId = c.decodeOptional(.milestoneId)
     }
 }

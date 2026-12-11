@@ -13,7 +13,7 @@ struct TasksHeader: View {
     @EnvironmentObject private var model: TasksViewModel
 
     private var hasTabs: Bool { !model.tabs.isEmpty }
-    /// Only All projects has two tabs; elsewhere the tools line starts with the tools
+    /// All projects and projects have tabs (Overview · Tasks · Roadmap, Tasks · Roadmap)
     private var showsTabs: Bool { model.tabs.count > 1 }
 
     var body: some View {
@@ -89,6 +89,34 @@ struct TasksHeader: View {
             if let keys { CollapseAllButton(keys: keys) }
         case .overview:
             Spacer(minLength: 12)
+        case .principles:
+            Text("How you work, for every project. Double-click to write.")
+                .font(Focus.meta)
+                .foregroundColor(Focus.text3)
+                .lineLimit(1)
+            Spacer(minLength: 12)
+        case .roadmap:
+            if let projectId = model.scope.projectId {
+                Text("One Now, then Next, then Later. Progress comes from each milestone's tasks.")
+                    .font(Focus.meta)
+                    .foregroundColor(Focus.text3)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                Button {
+                    let hasNow = store.roadmap(of: projectId)?.now != nil
+                    model.milestoneEditor = MilestoneEditRequest(projectId: projectId, stage: hasNow ? .next : .now)
+                } label: {
+                    Label("Milestone", systemImage: "plus")
+                }
+                .buttonStyle(.focus(compact: true))
+                .help("Add a milestone to this project's roadmap")
+            } else {
+                Text("Every project's milestones. Drag a diamond to move its date; click a project to plan it.")
+                    .font(Focus.meta)
+                    .foregroundColor(Focus.text3)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+            }
         }
     }
 }

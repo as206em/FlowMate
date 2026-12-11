@@ -293,12 +293,16 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
     var impact: Int?
     /// The type new tasks of the project get when nothing else picks one; nil leaves them untyped.
     var defaultTypeId: UUID?
+    /// The roadmap: reached milestones first, then the one Now, Next in order, Later
+    /// (MilestoneRules.normalized keeps that shape)
+    var milestones: [Milestone]
 
     init(id: UUID = UUID(), name: String, colorHex: UInt32, createdAt: Date = Date(),
          notes: String = "", targetDate: Date? = nil, archivedAt: Date? = nil,
          statuses: [WorkflowStatus] = WorkflowPreset.simple.statuses, weeklyCapacityHours: Double? = nil,
          usesSprints: Bool = true, defaultView: ProjectView? = nil, defaultExpectedMinutes: Int? = nil,
-         defaultSprintSlot: SprintSlot = .active, icon: ProjectIcon? = nil, impact: Int? = nil, defaultTypeId: UUID? = nil) {
+         defaultSprintSlot: SprintSlot = .active, icon: ProjectIcon? = nil, impact: Int? = nil, defaultTypeId: UUID? = nil,
+         milestones: [Milestone] = []) {
         self.id = id
         self.name = name
         self.colorHex = colorHex
@@ -316,6 +320,7 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
         self.icon = icon
         self.impact = ImpactScale.cleaned(impact)
         self.defaultTypeId = defaultTypeId
+        self.milestones = MilestoneRules.normalized(milestones)
     }
 
     var isArchived: Bool { archivedAt != nil }
@@ -347,7 +352,7 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, colorHex, sprint, createdAt, notes, targetDate, archivedAt, pastSprints, statuses
         case weeklyCapacityHours, usesSprints, defaultView, defaultExpectedMinutes, defaultSprintSlot, icon
-        case impact, defaultTypeId
+        case impact, defaultTypeId, milestones
     }
 
     func encode(to encoder: Encoder) throws {
@@ -368,6 +373,7 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(icon, forKey: .icon)
         try c.encodeIfPresent(impact, forKey: .impact)
         try c.encodeIfPresent(defaultTypeId, forKey: .defaultTypeId)
+        if !milestones.isEmpty { try c.encode(milestones, forKey: .milestones) }
     }
 
     init(from decoder: Decoder) throws {
@@ -393,5 +399,7 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
         // Schema 13 and older: neutral impact, no default type
         impact = ImpactScale.cleaned(c.decodeOptional(.impact))
         defaultTypeId = c.decodeOptional(.defaultTypeId)
+        // Schema 14 and older: no roadmap
+        milestones = MilestoneRules.normalized(c.decodeLossyArray(.milestones))
     }
 }

@@ -197,6 +197,8 @@ enum CloudSyncError: LocalizedError, Equatable {
     case offline(String)
     case badResponse
     case unreadableSnapshot(String)
+    /// Data saved by a newer FlowMate: syncing it from this build would drop what it doesn't know
+    case newerVersion
 
     var errorDescription: String? {
         switch self {
@@ -213,6 +215,7 @@ enum CloudSyncError: LocalizedError, Equatable {
         case let .offline(message): return "Can't reach the server. \(message)"
         case .badResponse: return "The server sent something FlowMate can't read."
         case let .unreadableSnapshot(message): return "The cloud copy can't be read: \(message)"
+        case .newerVersion: return "Your data comes from a newer FlowMate. Update FlowMate to sync again."
         }
     }
 

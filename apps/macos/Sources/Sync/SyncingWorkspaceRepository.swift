@@ -173,6 +173,11 @@ actor SyncingWorkspaceRepository: WorkspaceRepository {
         defer { setSyncing(false) }
         do {
             let workspaceId = try await resolveWorkspace(client)
+            // Never force this build's copy over one a newer FlowMate saved
+            if let snapshot = try await client.snapshot(workspaceId: workspaceId),
+               snapshot.schemaVersion > Workspace.currentSchemaVersion || (try? snapshot.workspace().isFromNewerApp) == true {
+                throw CloudSyncError.newerVersion
+            }
             try await push(workspace, client: client, workspaceId: workspaceId, force: true)
         } catch {
             record(error)
@@ -216,6 +221,9 @@ actor SyncingWorkspaceRepository: WorkspaceRepository {
         setSyncing(true)
         defer { setSyncing(false) }
         do {
+            // Newer data on this Mac: pulling an older copy over it, or pushing it re-encoded by
+            // this build, would both lose what the newer version added
+            if localWorkspace?.isFromNewerApp == true { throw CloudSyncError.newerVersion }
             let workspaceId = try await resolveWorkspace(client)
             let localHash = localWorkspace.flatMap(WorkspaceHash.of)
             let localChanged = localHash != nil && localHash != state.lastSyncedHash
@@ -228,6 +236,8 @@ actor SyncingWorkspaceRepository: WorkspaceRepository {
                 return nil
             }
             let cloud = try snapshot.workspace()
+            // A newer FlowMate's copy: neither take it (saving it here drops fields) nor push over it
+            if cloud.isFromNewerApp { throw CloudSyncError.newerVersion }
             let cloudHash = WorkspaceHash.of(cloud)
 
             if cloudHash != nil, cloudHash == localHash {
@@ -290,6 +300,7 @@ actor SyncingWorkspaceRepository: WorkspaceRepository {
         baseVersion: Int? = nil,
         force: Bool = false
     ) async throws {
+        guard !workspace.isFromNewerApp else { throw CloudSyncError.newerVersion }
         let data = try LocalJSONWorkspaceRepository.makeEncoder().encode(workspace)
         let result = try await client.push(
             workspaceId: workspaceId,
@@ -305,6 +316,8 @@ actor SyncingWorkspaceRepository: WorkspaceRepository {
     /// Makes the cloud copy this Mac's data: keeps the current file as
     /// workspace.before-cloud-<time>.json, then saves the cloud workspace locally.
     private func adopt(_ cloud: Workspace, from snapshot: CloudSnapshot) async throws {
+        // Saving it here would re-encode it without the fields this build doesn't know
+        guard !cloud.isFromNewerApp else { throw CloudSyncError.newerVersion }
         let fileURL = local.fileURL
         if FileManager.default.fileExists(atPath: fileURL.path) {
             let stamp = Int(Date().timeIntervalSince1970)

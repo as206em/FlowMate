@@ -417,7 +417,7 @@ extension TasksViewModel {
             let groups = listGroups(store, now: now).filter { !isCollapsed($0.id) && groupSort($0.id).isManual }
             guard !groups.isEmpty else { return nil }
             return (groups.map { $0.tasks.map(\.id) }, false)
-        case .overview:
+        case .overview, .roadmap, .principles:
             return nil
         }
     }

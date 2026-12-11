@@ -510,3 +510,69 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(CloudStubProtocol.requests.last?.authorization, "Bearer fm_abc")
     }
 }
+
+// MARK: - Data from a newer FlowMate
+
+extension CloudSyncTests {
+    private func newer(_ name: String) -> Workspace {
+        var ws = workspace(name)
+        ws.schemaVersion = Workspace.currentSchemaVersion + 1
+        return ws
+    }
+
+    func testNewerCloudCopyIsNeitherTakenNorOverwritten() async throws {
+        let synced = workspace("Synced")
+        try writeState(version: 1, syncedWith: synced)
+        try await writeLocal(synced)
+        let server = FakeServer()
+        server.snapshot = (2, snapshotBody(newer("From a newer Mac"), version: 2))
+        install(server)
+        let repo = makeRepository()
+
+        let loaded = try await repo.load()
+        XCTAssertEqual(loaded?.projects[0].name, "Synced", "This Mac keeps its own copy")
+        let localName = try await readLocal()?.projects[0].name
+        XCTAssertEqual(localName, "Synced", "The newer copy isn't re-saved here")
+        XCTAssertEqual(readState()?.lastError, CloudSyncError.newerVersion.localizedDescription)
+        XCTAssertTrue(pushes().isEmpty)
+        do {
+            try await repo.keepThisMacCopy()
+            XCTFail("Must not force this copy over a newer one")
+        } catch {
+            XCTAssertEqual(error as? CloudSyncError, .newerVersion)
+        }
+        XCTAssertTrue(pushes().isEmpty)
+    }
+
+    func testNewerLocalDataIsNeverPushed() async throws {
+        try writeState()
+        try await writeLocal(newer("Newer here"))
+        let server = FakeServer()
+        install(server)
+        let repo = makeRepository()
+        let loaded = try await repo.load()
+        XCTAssertEqual(loaded?.schemaVersion, Workspace.currentSchemaVersion + 1)
+        XCTAssertTrue(pushes().isEmpty)
+        XCTAssertEqual(readState()?.lastError, CloudSyncError.newerVersion.localizedDescription)
+    }
+
+    @MainActor
+    func testStoreShowsNewerDataReadOnly() async throws {
+        var ws = Workspace.sample(now: t0)
+        ws.schemaVersion = Workspace.currentSchemaVersion + 1
+        let repo = InMemoryWorkspaceRepository(ws)
+        let store = TaskStore(repository: repo, saveDelay: 0)
+        await store.load()
+        XCTAssertEqual(store.persistenceIssue?.kind, .newerVersion)
+        XCTAssertTrue(store.savesBlocked)
+        let before = store.workspace
+        _ = store.addProject(name: "Nope")
+        XCTAssertEqual(store.workspace, before, "No edits while read-only")
+        await store.flush()
+        let saves = await repo.saveCount
+        XCTAssertEqual(saves, 0)
+        store.dismissPersistenceIssue()
+        XCTAssertEqual(store.persistenceIssue?.kind, .newerVersion, "Stays until an update")
+        XCTAssertEqual(Workspace.empty.migrated().schemaVersion, Workspace.currentSchemaVersion)
+    }
+}

@@ -62,6 +62,11 @@ struct TasksRootView: View {
                 .environmentObject(store)
                 .environmentObject(model)
         }
+        .sheet(item: $model.milestoneEditor) { request in
+            MilestoneEditorSheet(request: request)
+                .environmentObject(store)
+                .environmentObject(model)
+        }
         .sheet(item: $model.savingView) { request in
             SaveViewSheet(request: request)
                 .environmentObject(store)
@@ -89,6 +94,9 @@ struct TasksRootView: View {
             if model.scope.isToday, !showsFirstProject {
                 // Today's sections scroll inside the native table, like List
                 TodayView()
+            } else if model.effectiveTab == .principles, !showsFirstProject {
+                // One Markdown box that fills the screen (it scrolls itself)
+                PrinciplesView()
             } else if usesNativeTable {
                 // List and Sprints scroll inside their own native table (rows are recycled)
                 nativeTableContent
@@ -205,7 +213,7 @@ struct TasksRootView: View {
         guard !showsFirstProject else { return false }
         switch model.effectiveTab {
         case .list: return true
-        case .overview: return false
+        case .overview, .roadmap, .principles: return false
         }
     }
 
@@ -232,6 +240,14 @@ struct TasksRootView: View {
                 TaskListView()
             case .overview:
                 PortfolioOverview()
+            case .principles:
+                PrinciplesView()
+            case .roadmap:
+                if let project {
+                    ProjectRoadmapView(projectId: project.id)
+                } else {
+                    RoadmapsOverview()
+                }
             }
         }
     }
