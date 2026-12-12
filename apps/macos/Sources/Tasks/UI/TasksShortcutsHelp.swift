@@ -17,6 +17,7 @@ struct TasksShortcutsHelp: View {
     /// Global hotkeys set in Settings › General, as key caps; nil when off (AppState sets them).
     static var timerShortcutKeys: [String]?
     static var menuSearchShortcutKeys: [String]?
+    static var countdownShortcutKeys: [String]?
 
     static let sections: [Section] = [
         Section(title: "Jump and find", shortcuts: [
@@ -109,6 +110,7 @@ struct TasksShortcutsHelp: View {
         if let keys = QuickAddPanel.shortcutKeys { rows.append(Shortcut(label: "New task box over any app", keys: keys)) }
         if let keys = timerShortcutKeys { rows.append(Shortcut(label: "Pause or resume the last timer", keys: keys)) }
         if let keys = menuSearchShortcutKeys { rows.append(Shortcut(label: "Menu bar search", keys: keys)) }
+        if let keys = countdownShortcutKeys { rows.append(Shortcut(label: "Countdown", keys: keys)) }
         return rows
     }
 

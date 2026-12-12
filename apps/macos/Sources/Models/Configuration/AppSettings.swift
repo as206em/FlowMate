@@ -15,6 +15,8 @@ struct AppSettings: Codable {
     var timerShortcut: String
     /// Global shortcut that opens the menu bar panel with its search focused ("" = off)
     var menuSearchShortcut: String
+    /// Global shortcut that opens the floating countdown card ("" = off)
+    var countdownShortcut: String
     /// Settings › Dictation: the mic buttons on titles and descriptions
     var dictation: DictationSettings
 
@@ -23,7 +25,7 @@ struct AppSettings: Codable {
     init(theme: String = "system", maxHistoryItems: Int = 50, customSettings: [String: String] = [:],
          quickAddShortcut: String = AppSettings.defaultQuickAddShortcut,
          notifications: NotificationSettings = NotificationSettings(),
-         timerShortcut: String = "", menuSearchShortcut: String = "",
+         timerShortcut: String = "", menuSearchShortcut: String = "", countdownShortcut: String = "",
          dictation: DictationSettings = DictationSettings()) {
         self.theme = theme
         self.maxHistoryItems = maxHistoryItems
@@ -32,6 +34,7 @@ struct AppSettings: Codable {
         self.notifications = notifications
         self.timerShortcut = timerShortcut
         self.menuSearchShortcut = menuSearchShortcut
+        self.countdownShortcut = countdownShortcut
         self.dictation = dictation
     }
 }

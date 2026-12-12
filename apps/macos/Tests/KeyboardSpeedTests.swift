@@ -634,6 +634,33 @@ final class KeyboardSpeedTests: XCTestCase {
         XCTAssertTrue(appState.updateMenuSearchShortcut(""))
     }
 
+    func testCountdownHotkeyIsOptionalAndNeverClashes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KeyboardSpeed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = ConfigurationManager(configURL: dir.appendingPathComponent("config.json"))
+        let countdown = MockShortcuts()
+        let appState = AppState(configurationManager: config, statusManager: StatusManager(),
+                                keyboardShortcutManager: MockShortcuts(), quickAddShortcutManager: MockShortcuts(),
+                                timerShortcutManager: MockShortcuts(), menuSearchShortcutManager: MockShortcuts(),
+                                countdownShortcutManager: countdown)
+        XCTAssertEqual(appState.countdownShortcut, "", "off by default")
+        XCTAssertNil(countdown.current)
+
+        XCTAssertFalse(appState.updateCountdownShortcut("command+."), "proofreading has it")
+        XCTAssertNotNil(appState.countdownShortcutError)
+        XCTAssertTrue(appState.updateCountdownShortcut("control+option+t"))
+        XCTAssertNil(appState.countdownShortcutError)
+        XCTAssertEqual(countdown.current, "control+option+t")
+        XCTAssertEqual(config.getAppSettings().countdownShortcut, "control+option+t")
+        XCTAssertEqual(TasksShortcutsHelp.countdownShortcutKeys, ["⌃", "⌥", "T"])
+        XCTAssertFalse(appState.updateTimerShortcut("control+option+t"), "the countdown has it")
+
+        XCTAssertTrue(appState.updateCountdownShortcut(""))
+        XCTAssertNil(countdown.current)
+        XCTAssertNil(TasksShortcutsHelp.countdownShortcutKeys)
+    }
+
     // MARK: - Fuzzy matching
 
     func testFuzzyMatchOrdersExactPrefixWordAndLetters() {
