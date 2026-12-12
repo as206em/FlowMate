@@ -18,14 +18,18 @@ struct MilestoneSummary: Identifiable, Equatable {
 /// A project's roadmap, split the way every screen shows it.
 struct ProjectRoadmap: Identifiable, Equatable {
     let project: Project
+    /// Oldest first
     let reached: [MilestoneSummary]
-    let now: MilestoneSummary?
-    let next: [MilestoneSummary]
-    let later: [MilestoneSummary]
+    /// Unreached, dated, by date (overdue ones first)
+    let upcoming: [MilestoneSummary]
+    /// Unreached without a date (made before dates were required)
+    let undated: [MilestoneSummary]
 
     var id: UUID { project.id }
-    var isEmpty: Bool { reached.isEmpty && now == nil && next.isEmpty && later.isEmpty }
-    var open: [MilestoneSummary] { (now.map { [$0] } ?? []) + next + later }
+    var isEmpty: Bool { reached.isEmpty && upcoming.isEmpty && undated.isEmpty }
+    var open: [MilestoneSummary] { upcoming + undated }
+    /// The first unreached dated milestone: what the project works toward now
+    var nextUp: MilestoneSummary? { upcoming.first }
 }
 
 // Roadmaps: milestones per project and the tasks that count toward them
@@ -63,9 +67,8 @@ extension TaskStore {
         return ProjectRoadmap(
             project: project,
             reached: all.filter { $0.milestone.isReached },
-            now: open.first { $0.milestone.stage == .now },
-            next: open.filter { $0.milestone.stage == .next },
-            later: open.filter { $0.milestone.stage == .later }
+            upcoming: open.filter { $0.milestone.targetDate != nil },
+            undated: open.filter { $0.milestone.targetDate == nil }
         )
     }
 
@@ -81,20 +84,21 @@ extension TaskStore {
 
     // MARK: - Changes
 
-    /// Adds a milestone to the end of its stage. A new Now moves the current one to the front of
-    /// Next. With `labelId`, the project's open tasks with that label join it. One undo step.
-    /// Returns its id, or nil for a blank title or a missing project.
+    /// Adds a milestone on its date, in `colorHex` or a color its neighbors don't have. With
+    /// `labelId`, the project's open tasks with that label join it. One undo step. Returns its id,
+    /// or nil for a blank title or a missing project.
     @discardableResult
-    func addMilestone(to projectId: UUID, title: String, doneWhen: String = "", stage: MilestoneStage = .next,
-                      targetDate: Date? = nil, labelId: UUID? = nil, now: Date = Date()) -> UUID? {
+    func addMilestone(to projectId: UUID, title: String, doneWhen: String = "", targetDate: Date?,
+                      colorHex: UInt32? = nil, labelId: UUID? = nil, now: Date = Date()) -> UUID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, project(projectId) != nil else { return nil }
+        guard !title.isEmpty, let project = project(projectId) else { return nil }
+        let day = targetDate.map { Calendar.current.startOfDay(for: $0) }
         let milestone = Milestone(title: title, doneWhen: doneWhen.trimmingCharacters(in: .whitespacesAndNewlines),
-                                  targetDate: targetDate.map { Calendar.current.startOfDay(for: $0) },
-                                  stage: stage, createdAt: now)
+                                  targetDate: day,
+                                  colorHex: colorHex ?? MilestoneRules.freshColor(for: day, among: project.milestones),
+                                  createdAt: now)
         mutate("Add milestone") { ws in
             guard let p = ws.projects.firstIndex(where: { $0.id == projectId }) else { return }
-            if stage == .now { Self.demoteNow(in: &ws.projects[p].milestones) }
             ws.projects[p].milestones.append(milestone)
             ws.projects[p].milestones = MilestoneRules.normalized(ws.projects[p].milestones)
             guard let labelId else { return }
@@ -107,9 +111,10 @@ extension TaskStore {
         return milestone.id
     }
 
-    /// Edits the name, "done when" and target date (typing shares one undo step per milestone).
+    /// Edits the name, "done when", date and color (typing shares one undo step per milestone).
+    /// A date can be set or moved, never taken away.
     func updateMilestone(_ id: UUID, in projectId: UUID, title: String? = nil, doneWhen: String? = nil,
-                         targetDate: Date?? = nil) {
+                         targetDate: Date? = nil, colorHex: UInt32? = nil) {
         mutate("Edit milestone", coalesce: "milestone-\(id)") { ws in
             Self.change(id, in: projectId, &ws) { m in
                 if let title {
@@ -117,52 +122,26 @@ extension TaskStore {
                     if !trimmed.isEmpty { m.title = trimmed }
                 }
                 if let doneWhen { m.doneWhen = doneWhen.trimmingCharacters(in: .whitespacesAndNewlines) }
-                if let targetDate, m.stage != .later { m.targetDate = targetDate.map { Calendar.current.startOfDay(for: $0) } }
+                if let targetDate { m.targetDate = Calendar.current.startOfDay(for: targetDate) }
+                if let colorHex { m.colorHex = colorHex }
             }
+            Self.reorder(projectId, &ws)
         }
     }
 
-    /// Moves it to Now, Next or Later. Into Now, the current Now goes to the front of Next; into
-    /// Later, it loses its date. A reached one opens again.
-    func setMilestoneStage(_ id: UUID, in projectId: UUID, _ stage: MilestoneStage) {
-        mutate("Move milestone to \(stage.title)") { ws in
-            guard let p = ws.projects.firstIndex(where: { $0.id == projectId }),
-                  let i = ws.projects[p].milestones.firstIndex(where: { $0.id == id }) else { return }
-            var m = ws.projects[p].milestones.remove(at: i)
-            if stage == .now { Self.demoteNow(in: &ws.projects[p].milestones) }
-            m.stage = stage
-            m.reachedAt = nil
-            if stage == .later { m.targetDate = nil }
-            // Into Now: first; elsewhere: last of its stage
-            if stage == .now { ws.projects[p].milestones.insert(m, at: 0) } else { ws.projects[p].milestones.append(m) }
-            ws.projects[p].milestones = MilestoneRules.normalized(ws.projects[p].milestones)
-        }
-    }
-
-    /// Marks it reached. When it was Now, the first Next takes its place. One undo step.
+    /// Marks it reached. One undo step.
     func reachMilestone(_ id: UUID, in projectId: UUID, now: Date = Date()) {
         mutate("Reach milestone") { ws in
-            guard let p = ws.projects.firstIndex(where: { $0.id == projectId }),
-                  let i = ws.projects[p].milestones.firstIndex(where: { $0.id == id }),
-                  !ws.projects[p].milestones[i].isReached else { return }
-            let wasNow = ws.projects[p].milestones[i].stage == .now
-            ws.projects[p].milestones[i].reachedAt = now
-            if wasNow, let next = ws.projects[p].milestones.firstIndex(where: { !$0.isReached && $0.stage == .next }) {
-                ws.projects[p].milestones[next].stage = .now
-            }
-            ws.projects[p].milestones = MilestoneRules.normalized(ws.projects[p].milestones)
+            Self.change(id, in: projectId, &ws) { m in if m.reachedAt == nil { m.reachedAt = now } }
+            Self.reorder(projectId, &ws)
         }
     }
 
-    /// Takes the reached mark off; it goes back to Next (or Now when the project has none).
+    /// Takes the reached mark off; it goes back on the roadmap by its date.
     func reopenMilestone(_ id: UUID, in projectId: UUID) {
         mutate("Reopen milestone") { ws in
-            guard let p = ws.projects.firstIndex(where: { $0.id == projectId }),
-                  let i = ws.projects[p].milestones.firstIndex(where: { $0.id == id }) else { return }
-            let hasNow = ws.projects[p].milestones.contains { !$0.isReached && $0.stage == .now }
-            ws.projects[p].milestones[i].reachedAt = nil
-            ws.projects[p].milestones[i].stage = hasNow ? .next : .now
-            ws.projects[p].milestones = MilestoneRules.normalized(ws.projects[p].milestones)
+            Self.change(id, in: projectId, &ws) { m in m.reachedAt = nil }
+            Self.reorder(projectId, &ws)
         }
     }
 
@@ -175,53 +154,14 @@ extension TaskStore {
         }
     }
 
-    /// Drag and drop: puts it in `stage`, just before `before` (a milestone of the same project in
-    /// that stage), or at the end of the stage. Into Now, the current Now goes to the front of
-    /// Next; into Later, it loses its date. A reached one opens again. One undo step.
-    func placeMilestone(_ id: UUID, in projectId: UUID, stage: MilestoneStage, before: UUID? = nil) {
-        guard id != before else { return }
-        mutate("Move milestone") { ws in
-            guard let p = ws.projects.firstIndex(where: { $0.id == projectId }),
-                  let i = ws.projects[p].milestones.firstIndex(where: { $0.id == id }) else { return }
-            var m = ws.projects[p].milestones.remove(at: i)
-            if stage == .now, m.stage != .now || m.isReached { Self.demoteNow(in: &ws.projects[p].milestones) }
-            m.stage = stage
-            m.reachedAt = nil
-            if stage == .later { m.targetDate = nil }
-            var list = ws.projects[p].milestones
-            if let before, let at = list.firstIndex(where: { $0.id == before && !$0.isReached && $0.stage == stage }) {
-                list.insert(m, at: at)
-            } else if let lastPeer = list.lastIndex(where: { !$0.isReached && $0.stage == stage }) {
-                list.insert(m, at: lastPeer + 1)
-            } else {
-                list.append(m)
-            }
-            ws.projects[p].milestones = MilestoneRules.normalized(list)
-        }
-    }
-
-    /// Timeline drag: a new target date (the day it lands on). Not for Later or reached ones.
+    /// Timeline drag: a new date (the day it lands on). Not for reached ones.
     func moveMilestoneDate(_ id: UUID, in projectId: UUID, to date: Date) {
         mutate("Move milestone date") { ws in
             Self.change(id, in: projectId, &ws) { m in
-                guard m.stage != .later, !m.isReached else { return }
+                guard !m.isReached else { return }
                 m.targetDate = Calendar.current.startOfDay(for: date)
             }
-        }
-    }
-
-    /// Moves it up (-1) or down (+1) within its stage.
-    func moveMilestone(_ id: UUID, in projectId: UUID, by offset: Int) {
-        mutate("Reorder milestones") { ws in
-            guard let p = ws.projects.firstIndex(where: { $0.id == projectId }),
-                  let i = ws.projects[p].milestones.firstIndex(where: { $0.id == id }) else { return }
-            let m = ws.projects[p].milestones[i]
-            let peers = ws.projects[p].milestones.indices.filter {
-                let o = ws.projects[p].milestones[$0]
-                return o.isReached == m.isReached && o.stage == m.stage
-            }
-            guard let at = peers.firstIndex(of: i), peers.indices.contains(at + offset) else { return }
-            ws.projects[p].milestones.swapAt(i, peers[at + offset])
+            Self.reorder(projectId, &ws)
         }
     }
 
@@ -242,15 +182,9 @@ extension TaskStore {
 
     // MARK: - Helpers
 
-    private static func demoteNow(in milestones: inout [Milestone]) {
-        for i in milestones.indices where !milestones[i].isReached && milestones[i].stage == .now {
-            milestones[i].stage = .next
-            // To the front of Next
-            let m = milestones.remove(at: i)
-            let firstNext = milestones.firstIndex { !$0.isReached && $0.stage == .next } ?? milestones.endIndex
-            milestones.insert(m, at: firstNext)
-            return
-        }
+    private static func reorder(_ projectId: UUID, _ ws: inout Workspace) {
+        guard let p = ws.projects.firstIndex(where: { $0.id == projectId }) else { return }
+        ws.projects[p].milestones = MilestoneRules.normalized(ws.projects[p].milestones)
     }
 
     private static func change(_ id: UUID, in projectId: UUID, _ ws: inout Workspace, _ body: (inout Milestone) -> Void) {

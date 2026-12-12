@@ -7,134 +7,51 @@ struct MilestoneEditRequest: Identifiable, Equatable {
     let projectId: UUID
     /// nil: a new one
     var milestoneId: UUID?
-    /// The stage a new one starts in
-    var stage: MilestoneStage = .next
 }
 
-// MARK: - Drag and drop
-
-/// A milestone picked up on a roadmap screen
-struct MilestoneDrag: Equatable {
-    let projectId: UUID
-    let id: UUID
-
-    static let prefix = "flowmate-milestone:"
-
-    /// SwiftUI says nothing when a drag is dropped outside every drop spot: once the mouse button
-    /// is up (and a drop had time to run), forget the drag so the drop hints go away.
-    @MainActor
-    static func clearWhenReleased(_ drag: MilestoneDrag, model: TasksViewModel) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard model.draggingMilestone == drag else { return }
-            if NSEvent.pressedMouseButtons != 0 {
-                clearWhenReleased(drag, model: model)
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    if model.draggingMilestone == drag {
-                        model.draggingMilestone = nil
-                        model.milestoneDropKey = nil
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A drop spot for milestones: a stage (Now, Next, Later), optionally just before one milestone.
-/// Only the dragged milestone's own project is changed; `before` counts when it's in that project.
-struct MilestoneDrop: DropDelegate {
-    let store: TaskStore
-    let model: TasksViewModel
-    let key: String
-    let stage: MilestoneStage
-    var before: Milestone.ID?
-    /// The project this spot belongs to; nil takes a milestone of any project
-    var projectId: UUID?
-
-    func validateDrop(info: DropInfo) -> Bool {
-        guard let drag = model.draggingMilestone else { return false }
-        return projectId == nil || projectId == drag.projectId
-    }
-
-    func dropEntered(info: DropInfo) { if validateDrop(info: info) { model.milestoneDropKey = key } }
-
-    func dropExited(info: DropInfo) {
-        if model.milestoneDropKey == key { model.milestoneDropKey = nil }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        validateDrop(info: info) ? DropProposal(operation: .move) : DropProposal(operation: .forbidden)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        model.milestoneDropKey = nil
-        guard let drag = model.draggingMilestone else { return false }
-        model.draggingMilestone = nil
-        guard projectId == nil || projectId == drag.projectId else { return false }
-        let target = before.flatMap { store.milestone($0, in: drag.projectId) }?.id
-        withAnimation(Focus.hoverAnimation) {
-            store.placeMilestone(drag.id, in: drag.projectId, stage: stage, before: target)
-        }
-        return true
-    }
-}
-
-extension View {
-    /// Lets a milestone be dragged to another stage or place
-    func milestoneDraggable(_ milestone: Milestone, projectId: UUID, model: TasksViewModel) -> some View {
-        onDrag {
-            let drag = MilestoneDrag(projectId: projectId, id: milestone.id)
-            model.draggingMilestone = drag
-            MilestoneDrag.clearWhenReleased(drag, model: model)
-            return NSItemProvider(object: (MilestoneDrag.prefix + milestone.id.uuidString) as NSString)
-        }
-    }
-
-    /// A drop spot; shows a line above the view while a milestone hovers it
-    func milestoneDropSpot(_ drop: MilestoneDrop, lineAbove: Bool = true) -> some View {
-        onDrop(of: [.plainText], delegate: drop)
-            .overlay(alignment: .top) {
-                if lineAbove, drop.model.milestoneDropKey == drop.key {
-                    Capsule().fill(Focus.live).frame(height: 2).offset(y: -5)
-                }
-            }
-    }
+extension Milestone {
+    /// Its roadmap color
+    var color: Color { Color(hex: colorHex ?? MilestoneRules.palette[0]) }
+    /// Its color made darker, for text on white
+    var textColor: Color { Color(hex: colorHex ?? MilestoneRules.palette[0], darkenedBy: 0.2) }
 }
 
 // MARK: - Small parts
 
-/// The roadmap's diamond: filled for Now and reached, outlined for Next and Later.
+/// The roadmap's diamond in the milestone's own color: a halo on the next one up, a red ring when
+/// overdue, a check once reached.
 struct MilestoneDiamond: View {
     let color: Color
-    var filled = true
     var size: CGFloat = 10
-    /// A white gap and a ring around it (Now on the timeline)
-    var ringed = false
+    var reached = false
+    var halo = false
+    var overdue = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.18)
-            .fill(filled ? color : Focus.raised)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.18).strokeBorder(filled ? .clear : Focus.text3, lineWidth: 1.5))
+            .fill(color.opacity(reached ? 0.55 : 1))
             .frame(width: size, height: size)
             .rotationEffect(.degrees(45))
             .background {
-                if ringed {
+                if halo || overdue {
                     RoundedRectangle(cornerRadius: size * 0.3)
-                        .strokeBorder(color, lineWidth: 1.5)
-                        .frame(width: size + 7, height: size + 7)
+                        .strokeBorder(overdue ? Focus.risk : color.opacity(0.4), lineWidth: 2)
+                        .frame(width: size + 8, height: size + 8)
                         .rotationEffect(.degrees(45))
                 }
             }
-            .frame(width: size * 1.5, height: size * 1.5)
+            .overlay {
+                if reached {
+                    Image(systemName: "checkmark").font(.system(size: size * 0.62, weight: .heavy)).foregroundColor(.white)
+                }
+            }
+            .frame(width: size * 1.6, height: size * 1.6)
             .accessibilityHidden(true)
     }
 
-    static func of(_ milestone: Milestone, projectColor: Color) -> MilestoneDiamond {
-        if milestone.isReached { return MilestoneDiamond(color: Focus.done) }
-        switch milestone.stage {
-        case .now: return MilestoneDiamond(color: projectColor)
-        case .next, .later: return MilestoneDiamond(color: Focus.text3, filled: false)
-        }
+    static func of(_ summary: MilestoneSummary, nextUp: Bool, size: CGFloat = 10) -> MilestoneDiamond {
+        MilestoneDiamond(color: summary.milestone.color, size: size, reached: summary.milestone.isReached,
+                         halo: nextUp, overdue: summary.health == .overdue)
     }
 }
 
@@ -163,7 +80,7 @@ struct MilestoneHealthChip: View {
     }
 }
 
-/// A progress bar in the project's color
+/// A progress bar in the milestone's color
 struct MilestoneProgressBar: View {
     let fraction: Double
     let color: Color
@@ -172,7 +89,7 @@ struct MilestoneProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Focus.ringTrack)
+                Capsule().fill(color.opacity(0.15))
                 Capsule().fill(color).frame(width: max(0, min(1, fraction)) * geo.size.width).opacity(fraction > 0 ? 1 : 0)
             }
         }
@@ -187,15 +104,37 @@ enum RoadmapFormat {
     /// "Dec 20"
     static func day(_ date: Date) -> String { SprintState.shortDate(date) }
 
+    /// "Fri"
+    static func weekday(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE"
+        return f.string(from: date)
+    }
+
+    static func days(to target: Date, today: Date = Date(), calendar: Calendar = .current) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: target)).day ?? 0
+    }
+
     /// "9 days left", "Due today", "3 days late"
     static func countdown(_ target: Date, today: Date = Date(), calendar: Calendar = .current) -> String {
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: target)).day ?? 0
+        let days = days(to: target, today: today, calendar: calendar)
         switch days {
         case 0: return "Due today"
         case 1: return "1 day left"
         case 2...: return "\(days) days left"
         case -1: return "1 day late"
         default: return "\(-days) days late"
+        }
+    }
+
+    /// "6d", "today", "3d late"
+    static func shortCountdown(_ target: Date, today: Date = Date()) -> String {
+        let days = days(to: target, today: today)
+        switch days {
+        case 0: return "today"
+        case 1...: return "\(days)d"
+        default: return "\(-days)d late"
         }
     }
 }
@@ -213,14 +152,6 @@ struct MilestoneActions: View {
             Button("Reopen") { store.reopenMilestone(milestone.id, in: projectId) }
         } else {
             Button("Mark reached") { store.reachMilestone(milestone.id, in: projectId) }
-            Divider()
-            ForEach(MilestoneStage.allCases.filter { $0 != milestone.stage }) { stage in
-                Button("Move to \(stage.title)") { store.setMilestoneStage(milestone.id, in: projectId, stage) }
-            }
-            if milestone.stage != .now {
-                Button("Move up") { store.moveMilestone(milestone.id, in: projectId, by: -1) }
-                Button("Move down") { store.moveMilestone(milestone.id, in: projectId, by: 1) }
-            }
         }
         Divider()
         Button("Delete milestone", role: .destructive) { store.deleteMilestone(milestone.id, in: projectId) }
@@ -251,12 +182,17 @@ private struct MilestoneMenuButton: View {
 
 // MARK: - A project's Roadmap tab
 
-/// A project › Roadmap: reached milestones in a quiet line each, the Now card with its tasks,
-/// Next in order, and Later as chips.
+/// A project › Roadmap: milestones down a dated line (Today marked on it), each in its own color,
+/// the line leading to a milestone in that milestone's color. Undated ones (from before dates were
+/// required) ask for a date above it; reached ones fold up below it.
 struct ProjectRoadmapView: View {
     @EnvironmentObject private var store: TaskStore
     @EnvironmentObject private var model: TasksViewModel
     let projectId: UUID
+
+    /// Cards opened (or, for the next one up, closed) by hand
+    @State private var toggled: Set<UUID> = []
+    @State private var showingReached = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
@@ -283,119 +219,267 @@ struct ProjectRoadmapView: View {
             .zIndex(1)
         }
         if let roadmap = store.roadmap(of: projectId) {
-            let color = Color(hex: roadmap.project.colorHex)
             if roadmap.isEmpty {
                 FocusEmptyState(
                     systemImage: "flag",
                     title: "No roadmap yet",
-                    message: "Add the next thing this project should reach: a name, a “done when” line and, only if it's real, a date. Line up a few more in Next and park ideas in Later.",
+                    message: "Add the next step this project should reach: a name, a “done when” line and the day you want it done. Line up the steps after it on their own dates.",
                     actionTitle: "Add milestone",
-                    action: { model.milestoneEditor = MilestoneEditRequest(projectId: projectId, stage: .now) }
+                    action: { model.milestoneEditor = MilestoneEditRequest(projectId: projectId) }
                 ) { EmptyView() }
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focusPanel()
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(roadmap.reached) { summary in
-                        ReachedMilestoneRow(summary: summary)
-                            .milestoneDraggable(summary.milestone, projectId: projectId, model: model)
-                    }
-                    Group {
-                        if let now = roadmap.now {
-                            NowMilestoneCard(summary: now, color: color)
-                        } else {
-                            NoNowRow(projectId: projectId, hasNext: !roadmap.next.isEmpty)
-                        }
-                    }
-                    .overlay {
-                        if model.milestoneDropKey == "now-\(projectId)" {
-                            RoundedRectangle(cornerRadius: Focus.radiusPanel).strokeBorder(Focus.live, lineWidth: 2)
-                        }
-                    }
-                    .onDrop(of: [.plainText], delegate: drop("now-\(projectId)", .now))
-                    ForEach(roadmap.next) { summary in
-                        NextMilestoneRow(summary: summary)
-                            .milestoneDraggable(summary.milestone, projectId: projectId, model: model)
-                            .milestoneDropSpot(drop("next-\(summary.id)", .next, before: summary.id))
-                    }
-                    if model.draggingMilestone?.projectId == projectId {
-                        Text(roadmap.next.isEmpty ? "Drop here to move it to Next" : "Drop here to put it last in Next")
-                            .font(Focus.meta)
-                            .foregroundColor(model.milestoneDropKey == "next-end-\(projectId)" ? Focus.liveText : Focus.text3)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                            .background(RoundedRectangle(cornerRadius: Focus.radiusCard)
-                                .strokeBorder(model.milestoneDropKey == "next-end-\(projectId)" ? Focus.live : Focus.lineStrong,
-                                              style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                            .onDrop(of: [.plainText], delegate: drop("next-end-\(projectId)", .next))
-                    }
-                    LaterMilestonesRow(projectId: projectId, later: roadmap.later)
-                        .overlay {
-                            if model.milestoneDropKey == "later-\(projectId)" {
-                                RoundedRectangle(cornerRadius: Focus.radiusCard).strokeBorder(Focus.live, lineWidth: 2)
-                            }
-                        }
-                        .onDrop(of: [.plainText], delegate: drop("later-\(projectId)", .later))
+                VStack(alignment: .leading, spacing: 18) {
+                    if !roadmap.undated.isEmpty { UndatedMilestonesNotice(projectId: projectId, undated: roadmap.undated) }
+                    RoadmapRail(roadmap: roadmap, toggled: $toggled)
+                    if !roadmap.reached.isEmpty { reachedSection(roadmap.reached) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
-}
 
-extension ProjectRoadmapView {
-    fileprivate func drop(_ key: String, _ stage: MilestoneStage, before: UUID? = nil) -> MilestoneDrop {
-        MilestoneDrop(store: store, model: model, key: key, stage: stage, before: before, projectId: projectId)
+    private func reachedSection(_ reached: [MilestoneSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(Focus.hoverAnimation) { showingReached.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showingReached ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold))
+                    Text("Reached · \(reached.count)").font(Focus.caption).tracking(0.5)
+                }
+                .foregroundColor(Focus.text3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showingReached {
+                ForEach(reached.reversed()) { ReachedMilestoneRow(summary: $0) }
+            }
+        }
     }
 }
 
-private struct ReachedMilestoneRow: View {
-    let summary: MilestoneSummary
+/// Undated milestones (made before dates were required), each with a date field
+private struct UndatedMilestonesNotice: View {
+    @EnvironmentObject private var store: TaskStore
+    let projectId: UUID
+    let undated: [MilestoneSummary]
 
     var body: some View {
-        let m = summary.milestone
-        HStack(spacing: 10) {
-            MilestoneDiamond(color: Focus.done, size: 9)
-            Text(m.title).font(Focus.rowStrong).foregroundColor(Focus.text2)
-            Text("reached \(m.reachedAt.map(RoadmapFormat.day) ?? "")" + (summary.total > 0 ? " · \(summary.total) tasks" : ""))
-                .font(Focus.meta).foregroundColor(Focus.text3)
-            Spacer(minLength: 8)
-            MilestoneMenuButton(milestone: m, projectId: summary.projectId)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "calendar.badge.exclamationmark").foregroundColor(Focus.progress)
+                Text(undated.count == 1 ? "1 milestone needs a date" : "\(undated.count) milestones need a date")
+                    .font(Focus.rowStrong).foregroundColor(Focus.text)
+                Text("Milestones are steps on dates: pick a day to put it on the roadmap.")
+                    .font(Focus.meta).foregroundColor(Focus.text3).lineLimit(1)
+            }
+            ForEach(undated) { summary in
+                let m = summary.milestone
+                HStack(spacing: 10) {
+                    MilestoneDiamond(color: m.color, size: 9)
+                    Text(m.title).font(Focus.row).foregroundColor(Focus.text).lineLimit(1)
+                    Spacer(minLength: 8)
+                    DateField(date: nil, placeholder: "Set date", allowsClear: false, accessibilityName: "Date for \(m.title)") { date in
+                        if let date { store.updateMilestone(m.id, in: projectId, targetDate: date) }
+                    }
+                    .frame(width: 190)
+                    MilestoneMenuButton(milestone: m, projectId: projectId)
+                }
+            }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
-        .frame(height: 38)
-        .background(RoundedRectangle(cornerRadius: Focus.radiusCard).fill(Focus.sidebar))
-        .contextMenu { MilestoneActions(milestone: m, projectId: summary.projectId) }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Focus.radiusPanel).fill(Focus.progressTint.fill))
+        .overlay(RoundedRectangle(cornerRadius: Focus.radiusPanel).strokeBorder(Focus.progressTint.border, lineWidth: 1))
     }
 }
 
-private struct NowMilestoneCard: View {
-    @EnvironmentObject private var store: TaskStore
+/// The dated line: Today and each upcoming milestone in date order, then a row to add one.
+private struct RoadmapRail: View {
+    @EnvironmentObject private var model: TasksViewModel
+    let roadmap: ProjectRoadmap
+    @Binding var toggled: Set<UUID>
+
+    static let dateWidth: CGFloat = 104
+    static let railWidth: CGFloat = 36
+
+    enum Item: Identifiable {
+        case today
+        case milestone(MilestoneSummary)
+
+        var id: String {
+            switch self {
+            case .today: return "today"
+            case let .milestone(s): return s.id.uuidString
+            }
+        }
+
+        var color: Color? {
+            if case let .milestone(s) = self { return s.milestone.color }
+            return nil
+        }
+    }
+
+    private var items: [Item] {
+        let today = Calendar.current.startOfDay(for: Date())
+        var items = roadmap.upcoming.map { Item.milestone($0) }
+        let at = roadmap.upcoming.firstIndex { ($0.milestone.targetDate ?? .distantFuture) >= today } ?? items.endIndex
+        items.insert(.today, at: at)
+        return items
+    }
+
+    /// The color of the line leading into item `i`: the first milestone at or after it
+    private func leadColor(_ items: [Item], from i: Int) -> Color? {
+        guard i < items.count else { return nil }
+        return items[i...].lazy.compactMap(\.color).first
+    }
+
+    var body: some View {
+        let items = items
+        let nextUp = roadmap.nextUp?.id
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                let top = i > 0 ? leadColor(items, from: i) : nil
+                let bottom = leadColor(items, from: i + 1)
+                switch item {
+                case .today:
+                    todayRow(top: top, bottom: bottom)
+                case let .milestone(summary):
+                    let isNextUp = summary.id == nextUp
+                    let expanded = isNextUp != toggled.contains(summary.id)
+                    milestoneRow(summary, isNextUp: isNextUp, top: top, bottom: bottom) {
+                        MilestoneCard(summary: summary, isNextUp: isNextUp, expanded: expanded) {
+                            withAnimation(Focus.hoverAnimation) {
+                                if toggled.contains(summary.id) { toggled.remove(summary.id) } else { toggled.insert(summary.id) }
+                            }
+                        }
+                    }
+                }
+            }
+            addRow
+        }
+    }
+
+    private func rail<Marker: View>(top: Color?, bottom: Color?, markerY: CGFloat, markerSize: CGFloat,
+                                    @ViewBuilder marker: () -> Marker) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(top ?? .clear).frame(width: 3, height: max(0, markerY - markerSize / 2))
+            marker().frame(width: Self.railWidth, height: markerSize)
+            Rectangle().fill(bottom ?? .clear).frame(width: 3).frame(maxHeight: .infinity)
+        }
+        .frame(width: Self.railWidth)
+    }
+
+    private func todayRow(top: Color?, bottom: Color?) -> some View {
+        HStack(spacing: 0) {
+            Text("Today · \(RoadmapFormat.day(Date()))")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Focus.liveText)
+                .frame(width: Self.dateWidth - 12, alignment: .trailing)
+                .padding(.trailing, 12)
+            rail(top: top, bottom: bottom, markerY: 17, markerSize: 12) {
+                Circle().fill(Focus.live).frame(width: 10, height: 10)
+                    .background(Circle().fill(Focus.live.opacity(0.15)).frame(width: 18, height: 18))
+            }
+            Rectangle().fill(Focus.live.opacity(0.3)).frame(height: 1).padding(.leading, 8)
+        }
+        .frame(height: 34)
+    }
+
+    private func milestoneRow<Card: View>(_ summary: MilestoneSummary, isNextUp: Bool, top: Color?, bottom: Color?,
+                                          @ViewBuilder card: () -> Card) -> some View {
+        let m = summary.milestone
+        let date = m.targetDate ?? Date()
+        let overdue = summary.health == .overdue
+        return HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(RoadmapFormat.day(date))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(overdue ? Focus.risk : m.textColor)
+                Text("\(RoadmapFormat.weekday(date)) · \(RoadmapFormat.countdown(date).lowercased())")
+                    .font(.system(size: 12))
+                    .foregroundColor(overdue ? Focus.risk : Focus.text3)
+                    .lineLimit(1)
+            }
+            .frame(width: Self.dateWidth - 12, alignment: .trailing)
+            .padding(.trailing, 12)
+            .padding(.top, 20)
+            rail(top: top, bottom: bottom, markerY: 34, markerSize: 22) {
+                MilestoneDiamond.of(summary, nextUp: isNextUp, size: 13)
+            }
+            card()
+                .padding(.leading, 8)
+                .padding(.vertical, 8)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var addRow: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: Self.dateWidth, height: 1)
+            RoundedRectangle(cornerRadius: 2.5)
+                .strokeBorder(Focus.lineStrong, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                .frame(width: 12, height: 12)
+                .rotationEffect(.degrees(45))
+                .frame(width: Self.railWidth)
+            Button { model.milestoneEditor = MilestoneEditRequest(projectId: roadmap.project.id) } label: {
+                Label(addTitle, systemImage: "plus").font(Focus.control)
+            }
+            .buttonStyle(.focus(.ghost, compact: true))
+            .padding(.leading, 4)
+        }
+        .frame(height: 48)
+    }
+
+    private var addTitle: String {
+        guard let last = roadmap.upcoming.last?.milestone.targetDate else { return "Add milestone" }
+        return "Add a milestone after \(RoadmapFormat.day(last))"
+    }
+}
+
+/// An upcoming milestone on the rail. The next one up shows its tasks; the others open on demand.
+private struct MilestoneCard: View {
     @EnvironmentObject private var model: TasksViewModel
     let summary: MilestoneSummary
-    let color: Color
-
-    @State private var newTask = ""
-    @State private var showingDone = false
-    @FocusState private var adding: Bool
+    let isNextUp: Bool
+    let expanded: Bool
+    let toggle: () -> Void
 
     var body: some View {
         let m = summary.milestone
-        let tasks = store.tasks(ofMilestone: m.id, in: summary.projectId)
-        let open = tasks.filter { !$0.isClosed }
-        let done = tasks.filter(\.isDone)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                MilestoneDiamond(color: color, size: 11)
-                Text("NOW").font(Focus.caption).tracking(0.5).foregroundColor(Focus.liveText)
-                Text(m.title).font(Focus.header).foregroundColor(Focus.text).lineLimit(1).layoutPriority(1)
-                Spacer(minLength: 8)
-                if let target = m.targetDate {
-                    Text("Target \(RoadmapFormat.day(target)) · \(RoadmapFormat.countdown(target))")
-                        .font(Focus.meta).foregroundColor(Focus.text3).lineLimit(1)
+                Button { model.milestoneEditor = MilestoneEditRequest(projectId: summary.projectId, milestoneId: m.id) } label: {
+                    Text(m.title)
+                        .font(isNextUp ? Focus.header : Focus.groupTitle)
+                        .foregroundColor(Focus.text)
+                        .lineLimit(1)
                 }
-                MilestoneHealthChip(health: summary.health)
+                .buttonStyle(.plain)
+                .help("Edit milestone")
+                .layoutPriority(1)
+                if isNextUp {
+                    Text("Next up")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(m.textColor)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(RoundedRectangle(cornerRadius: Focus.radiusTag).fill(m.color.opacity(0.12)))
+                        .fixedSize()
+                }
+                if summary.health == .overdue || summary.health == .atRisk { MilestoneHealthChip(health: summary.health) }
+                Spacer(minLength: 8)
+                Button(action: toggle) {
+                    HStack(spacing: 5) {
+                        Text(summary.progressLabel).font(Focus.meta).foregroundColor(Focus.text2)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(Focus.text3)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(expanded ? "Hide tasks" : "Show tasks")
                 MilestoneMenuButton(milestone: m, projectId: summary.projectId)
             }
             if !m.doneWhen.isEmpty {
@@ -403,49 +487,63 @@ private struct NowMilestoneCard: View {
                     .font(Focus.meta)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
-                MilestoneProgressBar(fraction: summary.fraction, color: color)
-                Text(summary.progressLabel).font(Focus.meta.weight(.semibold)).foregroundColor(Focus.text).fixedSize()
+            if summary.total > 0 || isNextUp {
+                MilestoneProgressBar(fraction: summary.fraction, color: m.color, height: 5)
             }
-            VStack(spacing: 0) {
-                ForEach(open) { MilestoneTaskRow(task: $0) }
-                if showingDone { ForEach(done) { MilestoneTaskRow(task: $0) } }
-                HStack(spacing: 8) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundColor(Focus.text3)
-                    TextField("Add a task to this milestone", text: $newTask)
-                        .textFieldStyle(.plain)
-                        .font(Focus.row)
-                        .focused($adding)
-                        .onSubmit { add(to: m) }
-                    if !done.isEmpty {
-                        Button(showingDone ? "Hide \(done.count) done" : "Show \(done.count) done") { showingDone.toggle() }
-                            .buttonStyle(.plain)
-                            .font(Focus.meta)
-                            .foregroundColor(Focus.text3)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 38)
-            }
-            .background(RoundedRectangle(cornerRadius: Focus.radiusControl).fill(Focus.canvas))
-            .overlay(RoundedRectangle(cornerRadius: Focus.radiusControl).strokeBorder(Focus.hairline, lineWidth: 1))
-            HStack(spacing: 8) {
-                Button("Mark reached") { store.reachMilestone(m.id, in: summary.projectId) }
-                    .buttonStyle(.focus())
-                    .help("The first Next milestone becomes Now")
-                Button("Edit…") { model.milestoneEditor = MilestoneEditRequest(projectId: summary.projectId, milestoneId: m.id) }
-                    .buttonStyle(.focus(.ghost))
-            }
+            if expanded { MilestoneTasksBox(milestone: m, projectId: summary.projectId) }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: Focus.radiusPanel).fill(Focus.raised))
-        .overlay(RoundedRectangle(cornerRadius: Focus.radiusPanel).strokeBorder(color.opacity(0.7), lineWidth: 1.5))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(Focus.raised)
+        .overlay(alignment: .top) { if isNextUp { m.color.frame(height: 3) } }
+        .clipShape(RoundedRectangle(cornerRadius: Focus.radiusPanel))
+        .overlay(RoundedRectangle(cornerRadius: Focus.radiusPanel).strokeBorder(Focus.hairline, lineWidth: 1))
+        .contextMenu { MilestoneActions(milestone: m, projectId: summary.projectId) }
+    }
+}
+
+/// A milestone's tasks, with a field to add one
+private struct MilestoneTasksBox: View {
+    @EnvironmentObject private var store: TaskStore
+    let milestone: Milestone
+    let projectId: UUID
+
+    @State private var newTask = ""
+    @State private var showingDone = false
+    @FocusState private var adding: Bool
+
+    var body: some View {
+        let tasks = store.tasks(ofMilestone: milestone.id, in: projectId)
+        let open = tasks.filter { !$0.isClosed }
+        let done = tasks.filter(\.isDone)
+        VStack(spacing: 0) {
+            ForEach(open) { MilestoneTaskRow(task: $0) }
+            if showingDone { ForEach(done) { MilestoneTaskRow(task: $0) } }
+            HStack(spacing: 8) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundColor(Focus.text3)
+                TextField("Add a task to this milestone", text: $newTask)
+                    .textFieldStyle(.plain)
+                    .font(Focus.row)
+                    .focused($adding)
+                    .onSubmit(add)
+                if !done.isEmpty {
+                    Button(showingDone ? "Hide \(done.count) done" : "Show \(done.count) done") { showingDone.toggle() }
+                        .buttonStyle(.plain)
+                        .font(Focus.meta)
+                        .foregroundColor(Focus.text3)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+        }
+        .background(RoundedRectangle(cornerRadius: Focus.radiusControl).fill(Focus.canvas))
+        .overlay(RoundedRectangle(cornerRadius: Focus.radiusControl).strokeBorder(Focus.hairline, lineWidth: 1))
     }
 
-    private func add(to milestone: Milestone) {
+    private func add() {
         let title = newTask
         store.undoGroup("Add task") {
-            if let id = store.addTask(title: title, projectId: summary.projectId) {
+            if let id = store.addTask(title: title, projectId: projectId) {
                 store.setMilestone([id], milestone.id)
             }
         }
@@ -483,168 +581,117 @@ private struct MilestoneTaskRow: View {
     }
 }
 
-private struct NoNowRow: View {
-    @EnvironmentObject private var model: TasksViewModel
-    let projectId: UUID
-    let hasNext: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(hasNext ? "Nothing in Now. Pick the next milestone with ⋯ › Move to Now, or add one." : "Nothing in Now. Add what this project works toward next.")
-                .font(Focus.meta).foregroundColor(Focus.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Button("Add milestone") { model.milestoneEditor = MilestoneEditRequest(projectId: projectId, stage: .now) }
-                .buttonStyle(.focus())
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: Focus.radiusPanel).strokeBorder(Focus.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-    }
-}
-
-private struct NextMilestoneRow: View {
-    @EnvironmentObject private var model: TasksViewModel
+private struct ReachedMilestoneRow: View {
     let summary: MilestoneSummary
 
     var body: some View {
         let m = summary.milestone
-        HStack(spacing: 12) {
-            MilestoneDiamond(color: Focus.text3, filled: false, size: 10)
-            Text("NEXT").font(Focus.caption).tracking(0.5).foregroundColor(Focus.text3).frame(width: 38, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(m.title).font(Focus.rowStrong).foregroundColor(Focus.text).lineLimit(1).layoutPriority(1)
-                if !m.doneWhen.isEmpty {
-                    Text("Done when · \(m.doneWhen)").font(Focus.meta).foregroundColor(Focus.text3).lineLimit(1)
-                }
-            }
+        HStack(spacing: 10) {
+            MilestoneDiamond(color: m.color, size: 10, reached: true)
+            Text(m.title).font(Focus.rowStrong).foregroundColor(Focus.text2)
+            Text("reached \(m.reachedAt.map(RoadmapFormat.day) ?? "")" + (summary.total > 0 ? " · \(summary.total) tasks" : ""))
+                .font(Focus.meta).foregroundColor(Focus.text3)
             Spacer(minLength: 8)
-            Text(summary.total == 0 ? "No tasks" : "\(summary.total) \(summary.total == 1 ? "task" : "tasks")")
-                .font(Focus.meta).foregroundColor(Focus.text2).lineLimit(1).fixedSize()
-            Text(m.targetDate.map(RoadmapFormat.day) ?? "No date")
-                .font(Focus.meta).foregroundColor(m.targetDate == nil ? Focus.text3 : Focus.text2)
-                .frame(width: 64, alignment: .trailing)
-            if summary.health == .overdue { MilestoneHealthChip(health: .overdue) }
             MilestoneMenuButton(milestone: m, projectId: summary.projectId)
         }
-        .padding(.leading, 14)
+        .padding(.leading, 12)
         .padding(.trailing, 8)
-        .padding(.vertical, 10)
-        .focusPanel(radius: Focus.radiusCard)
-        .contentShape(Rectangle())
-        .onTapGesture { model.milestoneEditor = MilestoneEditRequest(projectId: summary.projectId, milestoneId: m.id) }
+        .frame(height: 38)
+        .background(RoundedRectangle(cornerRadius: Focus.radiusCard).fill(Focus.sidebar))
         .contextMenu { MilestoneActions(milestone: m, projectId: summary.projectId) }
-    }
-}
-
-private struct LaterMilestonesRow: View {
-    @EnvironmentObject private var model: TasksViewModel
-    let projectId: UUID
-    let later: [MilestoneSummary]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("LATER").font(Focus.caption).tracking(0.5).foregroundColor(Focus.text3)
-                .frame(width: 48, height: 24, alignment: .leading)
-            FlowRow(spacing: 8) {
-            ForEach(later) { summary in
-                Button { model.milestoneEditor = MilestoneEditRequest(projectId: projectId, milestoneId: summary.id) } label: {
-                    Text(summary.milestone.title)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Focus.text2)
-                        .lineLimit(1)
-                        .frame(maxWidth: 260)
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: Focus.radiusTag).fill(Focus.neutralTint.fill))
-                        .overlay(RoundedRectangle(cornerRadius: Focus.radiusTag).strokeBorder(Focus.neutralTint.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .contextMenu { MilestoneActions(milestone: summary.milestone, projectId: projectId) }
-                .milestoneDraggable(summary.milestone, projectId: projectId, model: model)
-            }
-            Button { model.milestoneEditor = MilestoneEditRequest(projectId: projectId, stage: .later) } label: {
-                Label("Idea", systemImage: "plus").font(Focus.meta)
-            }
-            .buttonStyle(.focus(.ghost, compact: true))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: Focus.radiusCard).strokeBorder(Focus.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
     }
 }
 
 // MARK: - All projects › Roadmap
 
-/// Every active project's roadmap on a timeline of the next six months.
+/// Every project's milestones on one timeline: the next ones up as chips, a lane per project with
+/// a roadmap, and the projects without one in a single row.
 struct RoadmapsOverview: View {
     @EnvironmentObject private var store: TaskStore
     @EnvironmentObject private var model: TasksViewModel
+    @AppStorage("roadmapSpanMonths") private var spanMonths = 3
 
     var body: some View {
         let roadmaps = store.roadmaps()
         VStack(alignment: .leading, spacing: 14) {
-            summaryChips(roadmaps)
-            RoadmapTimeline(roadmaps: roadmaps)
+            HStack(alignment: .center, spacing: 12) {
+                summaryChips(roadmaps)
+                Spacer(minLength: 8)
+                FocusTabs(options: [(1, "1M"), (3, "3M"), (6, "6M"), (12, "1Y")], selection: $spanMonths)
+                    .fixedSize()
+                    .help("How far the timeline reaches")
+            }
+            RoadmapTimeline(roadmaps: roadmaps.filter { !$0.isEmpty }, empty: roadmaps.filter(\.isEmpty), spanMonths: spanMonths)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func summaryChips(_ roadmaps: [ProjectRoadmap]) -> some View {
-        let nows = roadmaps.compactMap(\.now)
-        let atRisk = nows.filter { $0.health == .atRisk }
-        let overdue = roadmaps.flatMap(\.open).filter { $0.health == .overdue }
-        let without = roadmaps.filter { $0.now == nil }
-        return HStack(spacing: 8) {
-            FocusTag(text: "\(nows.count) \(nows.count == 1 ? "milestone" : "milestones") in Now")
+        let nextUps = roadmaps.compactMap { r in r.nextUp.map { (r.project, $0) } }
+            .sorted { ($0.1.milestone.targetDate ?? .distantFuture) < ($1.1.milestone.targetDate ?? .distantFuture) }
+        let overdue = roadmaps.flatMap(\.upcoming).filter { $0.health == .overdue }
+        let undated = roadmaps.flatMap(\.undated)
+        return FlowRow(spacing: 8) {
+            ForEach(Array(nextUps.prefix(3)), id: \.1.id) { project, summary in
+                NextUpChip(project: project, summary: summary)
+            }
             if !overdue.isEmpty { FocusTag(text: "\(overdue.count) overdue", systemImage: "exclamationmark.circle", risk: true) }
-            if let first = atRisk.first {
-                FocusTag(text: atRisk.count == 1 ? "At risk · \(first.milestone.title)" : "\(atRisk.count) at risk", systemImage: "exclamationmark.triangle")
+            if !undated.isEmpty {
+                FocusTag(text: undated.count == 1 ? "1 milestone needs a date" : "\(undated.count) milestones need a date", systemImage: "calendar")
             }
-            if !without.isEmpty {
-                FocusTag(text: without.count == 1 ? "\(without[0].project.name) has nothing in Now" : "\(without.count) projects with nothing in Now")
-            }
+            if nextUps.isEmpty, overdue.isEmpty, undated.isEmpty { FocusTag(text: "Nothing ahead yet") }
         }
     }
 }
 
-/// Six months from the start of this month: a lane per project with its dated milestones, a
-/// bar from today to the Now milestone that fills as its tasks get done, and a today line.
+/// "◆ Deploy · Arabicwithtoqa.com · Fri, Dec 18 · 6 days left"
+private struct NextUpChip: View {
+    @EnvironmentObject private var model: TasksViewModel
+    let project: Project
+    let summary: MilestoneSummary
+
+    var body: some View {
+        let m = summary.milestone
+        let date = m.targetDate ?? Date()
+        Button { model.showRoadmap(of: project.id) } label: {
+            HStack(spacing: 8) {
+                MilestoneDiamond(color: m.color, size: 8)
+                Text(m.title).font(.system(size: 13, weight: .semibold)).foregroundColor(Focus.text).lineLimit(1)
+                Text("\(project.name) · \(RoadmapFormat.weekday(date)), \(RoadmapFormat.day(date)) · \(RoadmapFormat.countdown(date))")
+                    .font(Focus.meta)
+                    .foregroundColor(summary.health == .overdue ? Focus.risk : Focus.text2)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: Focus.radiusCard).fill(Focus.raised))
+            .overlay(RoundedRectangle(cornerRadius: Focus.radiusCard).strokeBorder(Focus.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open \(project.name)'s roadmap")
+    }
+}
+
+/// A month ruler, a lane per project with its dated milestones joined by a line in their colors,
+/// and one Today line. No grid in the lanes.
 private struct RoadmapTimeline: View {
     @EnvironmentObject private var model: TasksViewModel
     let roadmaps: [ProjectRoadmap]
+    let empty: [ProjectRoadmap]
+    let spanMonths: Int
 
-    private static let labelWidth: CGFloat = 230
-    private static let laneHeight: CGFloat = 66
+    static let labelWidth: CGFloat = 240
+    static let laneHeight: CGFloat = 96
 
     var body: some View {
-        let range = Self.range()
+        let range = Self.range(spanMonths: spanMonths)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                FocusCaption(text: "Project · Now").frame(width: Self.labelWidth, alignment: .leading).padding(.leading, 16)
-                GeometryReader { geo in
-                    ZStack(alignment: .topLeading) {
-                        ForEach(range.months, id: \.self) { month in
-                            let x = Self.x(month, in: range, width: geo.size.width)
-                            Text(Self.monthLabel(month, first: month == range.months.first))
-                                .font(Focus.caption).tracking(0.5).foregroundColor(Focus.text3)
-                                .padding(.leading, 6)
-                                .frame(height: 36)
-                                .overlay(alignment: .leading) { Rectangle().fill(Focus.hairline).frame(width: 1) }
-                                .offset(x: x)
-                        }
-                        Text("Today")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 5)
-                            .frame(height: 16)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Focus.live))
-                            .offset(x: Self.x(Date(), in: range, width: geo.size.width) - 2, y: 2)
-                    }
-                }
-                .frame(height: 36)
-                .padding(.trailing, 16)
+                FocusCaption(text: "Project").frame(width: Self.labelWidth, alignment: .leading).padding(.leading, 18)
+                GeometryReader { geo in ruler(range, width: geo.size.width) }
+                    .frame(height: 38)
+                    .padding(.trailing, 28)
             }
             .overlay(alignment: .bottom) { FocusDivider() }
             ForEach(roadmaps) { roadmap in
@@ -652,48 +699,132 @@ private struct RoadmapTimeline: View {
                     .frame(height: Self.laneHeight)
                     .overlay(alignment: .bottom) { FocusDivider() }
             }
-            HStack(spacing: 18) {
-                legend(MilestoneDiamond(color: Focus.done, size: 8), "Reached")
-                legend(MilestoneDiamond(color: Focus.text, size: 8), "Now · the bar fills with tasks done")
-                legend(MilestoneDiamond(color: Focus.text3, filled: false, size: 8), "Next")
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 36)
+            if !empty.isEmpty { emptyRow }
+            legend
         }
         .focusPanel()
     }
 
-    private func legend(_ diamond: MilestoneDiamond, _ text: String) -> some View {
+    private func ruler(_ range: Range, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(range.ticks, id: \.date) { tick in
+                let x = Self.x(tick.date, in: range, width: width)
+                Text(tick.label)
+                    .font(tick.major ? Focus.caption : .system(size: 11))
+                    .tracking(tick.major ? 0.5 : 0)
+                    .foregroundColor(tick.major ? Focus.text3 : Focus.text3.opacity(0.8))
+                    .fixedSize()
+                    .offset(x: x, y: 12)
+                if tick.major, x > 1 {
+                    Rectangle().fill(Focus.lineStrong).frame(width: 1, height: 6).offset(x: x, y: 32)
+                }
+            }
+            Text("Today")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 6)
+                .frame(height: 17)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Focus.live))
+                .fixedSize()
+                .offset(x: Self.x(Date(), in: range, width: width) - 19, y: 10)
+        }
+        .frame(width: width, height: 38, alignment: .topLeading)
+    }
+
+    private var emptyRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("No milestones yet").font(Focus.meta).foregroundColor(Focus.text3).fixedSize()
+            FlowRow(spacing: 6) {
+                ForEach(empty) { roadmap in
+                    Button { model.milestoneEditor = MilestoneEditRequest(projectId: roadmap.project.id) } label: {
+                        HStack(spacing: 5) {
+                            Text(roadmap.project.name)
+                            Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+                        }
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Focus.text2)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: Focus.radiusTag)
+                            .strokeBorder(Focus.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Add a milestone to \(roadmap.project.name)")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { FocusDivider() }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 18) {
+            legendItem(MilestoneDiamond(color: Color(hex: MilestoneRules.palette[0]), size: 8, halo: true), "Next up")
+            legendItem(MilestoneDiamond(color: Color(hex: MilestoneRules.palette[1]), size: 8, reached: true), "Reached")
+            legendItem(MilestoneDiamond(color: Color(hex: MilestoneRules.palette[2]), size: 8, overdue: true), "Overdue")
+            HStack(spacing: 6) {
+                Capsule().fill(Color(hex: MilestoneRules.palette[1])).frame(width: 18, height: 3)
+                Text("The line into a milestone takes its color").font(Focus.meta).foregroundColor(Focus.text3)
+            }
+            Spacer(minLength: 8)
+            Text("Drag a diamond to change its date").font(Focus.meta).foregroundColor(Focus.text3)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 38)
+    }
+
+    private func legendItem(_ diamond: MilestoneDiamond, _ text: String) -> some View {
         HStack(spacing: 6) { diamond; Text(text).font(Focus.meta).foregroundColor(Focus.text3) }
+    }
+
+    struct Tick {
+        let date: Date
+        let label: String
+        let major: Bool
     }
 
     struct Range {
         let start: Date
         let end: Date
-        let months: [Date]
+        let ticks: [Tick]
     }
 
-    static func range(today: Date = Date(), calendar: Calendar = .current) -> Range {
-        let start = calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today
-        let months = (0..<6).compactMap { calendar.date(byAdding: .month, value: $0, to: start) }
-        let end = calendar.date(byAdding: .month, value: 6, to: start) ?? start.addingTimeInterval(182 * 86_400)
-        return Range(start: start, end: end, months: months)
+    /// A little before today to `spanMonths` ahead; months on the ruler (and weeks at one month)
+    static func range(spanMonths: Int, today: Date = Date(), calendar: Calendar = .current) -> Range {
+        let days = spanMonths <= 1 ? 35 : spanMonths <= 3 ? 91 : spanMonths <= 6 ? 182 : 365
+        let todayStart = calendar.startOfDay(for: today)
+        let start = calendar.date(byAdding: .day, value: -max(5, min(30, days / 8)), to: todayStart) ?? todayStart
+        let end = calendar.date(byAdding: .day, value: days, to: start) ?? start.addingTimeInterval(Double(days) * 86_400)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        var ticks: [Tick] = []
+        var day = start
+        while day < end {
+            let comps = calendar.dateComponents([.day, .month, .weekday], from: day)
+            let isFirst = day == start
+            if comps.day == 1 || isFirst {
+                f.dateFormat = comps.month == 1 || isFirst ? "MMM yyyy" : "MMM"
+                // Skip the leading label when a month starts right after it
+                let monthSoon = (1...max(1, days / 10)).contains { calendar.component(.day, from: calendar.date(byAdding: .day, value: $0, to: day) ?? day) == 1 }
+                if !(isFirst && comps.day != 1 && monthSoon) {
+                    ticks.append(Tick(date: day, label: f.string(from: day).uppercased(), major: true))
+                }
+            } else if spanMonths <= 1, comps.weekday == 2, (comps.day ?? 0) > 4 {
+                f.dateFormat = "MMM d"
+                ticks.append(Tick(date: day, label: f.string(from: day), major: false))
+            }
+            day = calendar.date(byAdding: .day, value: 1, to: day) ?? end
+        }
+        return Range(start: start, end: end, ticks: ticks)
     }
 
     static func x(_ date: Date, in range: Range, width: CGFloat) -> CGFloat {
         let total = range.end.timeIntervalSince(range.start)
         guard total > 0 else { return 0 }
         return CGFloat(date.timeIntervalSince(range.start) / total) * width
-    }
-
-    static func monthLabel(_ date: Date, first: Bool) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        let calendar = Calendar.current
-        let showYear = calendar.component(.month, from: date) == 1 || first
-        f.dateFormat = showYear ? "MMM yyyy" : "MMM"
-        return f.string(from: date)
     }
 }
 
@@ -707,12 +838,13 @@ private struct RoadmapLane: View {
     /// The diamond being dragged along the lane and how far
     @State private var dragging: (id: UUID, dx: CGFloat)?
 
-    /// The day a drag of `dx` points from `date` lands on, inside the six months
+    private static let lineY: CGFloat = 46
+
+    /// The day a drag of `dx` points from `date` lands on, inside the timeline
     private func draggedDate(_ date: Date, dx: CGFloat, width: CGFloat) -> Date {
         guard width > 0 else { return date }
         let seconds = Double(dx / width) * range.end.timeIntervalSince(range.start)
         let calendar = Calendar.current
-        // Nearest day, kept inside the chart: from its first day to the day before it ends
         let day = calendar.startOfDay(for: date.addingTimeInterval(seconds + 12 * 3600))
         let lastDay = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: range.end)) ?? range.end
         return min(max(day, calendar.startOfDay(for: range.start)), lastDay)
@@ -720,132 +852,159 @@ private struct RoadmapLane: View {
 
     var body: some View {
         let project = roadmap.project
-        let color = Color(hex: project.colorHex)
         HStack(spacing: 0) {
             Button { model.showRoadmap(of: project.id) } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    FocusProjectTile(name: project.name, colorHex: project.colorHex, size: 22, icon: project.icon)
+                HStack(spacing: 10) {
+                    FocusProjectTile(name: project.name, colorHex: project.colorHex, size: 24, icon: project.icon)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(project.name).font(Focus.rowStrong).foregroundColor(Focus.text).lineLimit(1)
-                        Text(nowLine).font(.system(size: 12)).foregroundColor(nowColor).lineLimit(1)
+                        Text(statusLine).font(.system(size: 12)).foregroundColor(statusColor).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 16)
+                .padding(.leading, 18)
                 .padding(.trailing, 10)
-                .frame(width: labelWidth, height: 66, alignment: .leading)
+                .frame(width: labelWidth, height: RoadmapTimeline.laneHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Open \(project.name)'s roadmap")
-            GeometryReader { geo in
-                track(width: geo.size.width, color: color)
-            }
-            .padding(.trailing, 16)
+            GeometryReader { geo in track(width: geo.size.width) }
+                .padding(.trailing, 28)
         }
     }
 
-    private var nowLine: String {
-        guard let now = roadmap.now else { return roadmap.isEmpty ? "No milestones yet" : "Nothing in Now" }
-        return "Now: \(now.milestone.title) · \(now.done)/\(now.total)"
+    private var statusLine: String {
+        let total = roadmap.reached.count + roadmap.open.count
+        var line = "\(roadmap.reached.count) of \(total) reached"
+        let overdue = roadmap.upcoming.filter { $0.health == .overdue }.count
+        if overdue > 0 { line += " · \(overdue) overdue" }
+        if !roadmap.undated.isEmpty { line += " · \(roadmap.undated.count) need\(roadmap.undated.count == 1 ? "s" : "") a date" }
+        return line
     }
 
-    private var nowColor: Color {
-        switch roadmap.now?.health {
-        case .overdue?: return Focus.risk
-        case .atRisk?: return Focus.progress
-        default: return Focus.text3
-        }
+    private var statusColor: Color {
+        if roadmap.upcoming.contains(where: { $0.health == .overdue }) { return Focus.risk }
+        if !roadmap.undated.isEmpty { return Focus.progress }
+        return Focus.text3
     }
 
-    /// The milestones the lane draws: dated (or reached) ones inside the six months
+    /// Dated milestones (reached ones too), in date order, with the date each sits on
     private var points: [(summary: MilestoneSummary, date: Date)] {
-        (roadmap.reached + roadmap.open).compactMap { s in
-            guard let date = s.milestone.reachedAt ?? s.milestone.targetDate, s.milestone.stage != .later || s.milestone.isReached else { return nil }
-            return date >= range.start && date < range.end ? (s, date) : nil
-        }
+        (roadmap.reached + roadmap.upcoming)
+            .compactMap { s in (s.milestone.targetDate ?? s.milestone.reachedAt).map { (s, $0) } }
+            .sorted { $0.date < $1.date }
     }
 
     @ViewBuilder
-    private func track(width: CGFloat, color: Color) -> some View {
+    private func track(width: CGFloat) -> some View {
         let todayX = RoadmapTimeline.x(Date(), in: range, width: width)
-        let points = points
+        let nextUp = roadmap.nextUp?.id
+        let shown: [(summary: MilestoneSummary, x: CGFloat, date: Date)] = points.map { p in
+            let dx = dragging?.id == p.summary.id ? dragging?.dx ?? 0 : 0
+            let date = dx == 0 ? p.date : draggedDate(p.date, dx: dx, width: width)
+            return (p.summary, RoadmapTimeline.x(date, in: range, width: width), date)
+        }
+        let later = points.filter { $0.date >= range.end }.count
         ZStack(alignment: .topLeading) {
-            ForEach(range.months, id: \.self) { month in
-                Rectangle().fill(Focus.hairline.opacity(0.6)).frame(width: 1, height: 66)
-                    .offset(x: RoadmapTimeline.x(month, in: range, width: width))
-            }
-            Rectangle().fill(Focus.hairline).frame(width: width, height: 1).offset(y: 26)
-            if let now = roadmap.now, let target = now.milestone.targetDate {
-                let x = RoadmapTimeline.x(min(target, range.end), in: range, width: width)
-                if x > todayX {
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(color.opacity(0.22))
-                        Capsule().fill(color).frame(width: (x - todayX) * now.fraction)
-                    }
-                    .frame(width: x - todayX, height: 5)
-                    .offset(x: todayX, y: 24)
+            Rectangle().fill(Focus.live.opacity(0.45)).frame(width: 1.5, height: RoadmapTimeline.laneHeight).offset(x: todayX)
+            // The line: into each milestone in its color, from the one before (the first from today)
+            ForEach(Array(shown.enumerated()), id: \.element.summary.id) { i, point in
+                let from: CGFloat? = i > 0 ? shown[i - 1].x : (point.summary.milestone.isReached || point.x <= todayX ? nil : todayX)
+                if let from, point.x > from {
+                    Capsule()
+                        .fill(point.summary.milestone.color.opacity(point.summary.milestone.isReached ? 0.45 : 1))
+                        .frame(width: point.x - from, height: 3)
+                        .offset(x: from, y: Self.lineY - 1.5)
                 }
             }
-            Rectangle().fill(Focus.live.opacity(0.55)).frame(width: 1.5, height: 66).offset(x: todayX)
-            ForEach(points, id: \.summary.id) { point in
+            if let first = shown.first, !first.summary.milestone.isReached, first.x > todayX {
+                Circle().strokeBorder(first.summary.milestone.color, lineWidth: 2).background(Circle().fill(Focus.raised))
+                    .frame(width: 9, height: 9).offset(x: todayX - 4.5, y: Self.lineY - 4.5)
+            }
+            ForEach(Array(shown.enumerated()), id: \.element.summary.id) { i, point in
                 let m = point.summary.milestone
-                let isNow = !m.isReached && m.stage == .now
-                let movable = !m.isReached && m.targetDate != nil
+                let movable = !m.isReached
                 let dx = dragging?.id == m.id ? dragging?.dx ?? 0 : 0
-                let shown = dx == 0 ? point.date : draggedDate(point.date, dx: dx, width: width)
-                let x = RoadmapTimeline.x(shown, in: range, width: width)
-                Group {
-                    if m.isReached {
-                        MilestoneDiamond(color: Focus.done, size: 10)
-                    } else if isNow {
-                        MilestoneDiamond(color: point.summary.health == .overdue ? Focus.risk : color, size: 10, ringed: true)
-                    } else {
-                        MilestoneDiamond(color: Focus.text3, filled: false, size: 10)
-                    }
-                }
-                .scaleEffect(dx == 0 ? 1 : 1.3)
-                .frame(width: 26, height: 26)
-                .contentShape(Rectangle())
-                .offset(x: x - 13, y: 14)
-                .gesture(movable ? DragGesture(minimumDistance: 2)
-                    .onChanged { value in dragging = (m.id, value.translation.width) }
-                    .onEnded { value in
-                        let day = draggedDate(point.date, dx: value.translation.width, width: width)
-                        dragging = nil
-                        if !Calendar.current.isDate(day, inSameDayAs: point.date) {
-                            store.moveMilestoneDate(m.id, in: roadmap.project.id, to: day)
-                        }
-                    } : nil)
-                .modifier(OpenHandCursor(enabled: movable))
-                .help(movable ? "Drag to change the target date" : m.title)
-                let alignment: Alignment = x < 90 ? .leading : (x > width - 90 ? .trailing : .center)
-                Text("\(m.title) · \(m.isReached ? "reached" : RoadmapFormat.day(shown))")
-                    .font(.system(size: 11.5, weight: isNow || dx != 0 ? .semibold : .regular))
-                    .foregroundColor(dx != 0 ? Focus.liveText : point.summary.health == .overdue ? Focus.risk : (m.stage == .next && !m.isReached ? Focus.text3 : Focus.text))
-                    .lineLimit(1)
-                    .frame(width: 180, alignment: alignment)
-                    .offset(x: x - (alignment == .leading ? 6 : alignment == .trailing ? 174 : 90), y: 38)
-                    .allowsHitTesting(false)
+                let isNextUp = m.id == nextUp
+                MilestoneDiamond.of(point.summary, nextUp: isNextUp, size: 12)
+                    .scaleEffect(dx == 0 ? 1 : 1.25)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+                    .offset(x: point.x - 14, y: Self.lineY - 14)
+                    .gesture(movable ? DragGesture(minimumDistance: 2)
+                        .onChanged { value in dragging = (m.id, value.translation.width) }
+                        .onEnded { value in
+                            let original = points.first { $0.summary.id == m.id }?.date ?? point.date
+                            let day = draggedDate(original, dx: value.translation.width, width: width)
+                            dragging = nil
+                            if !Calendar.current.isDate(day, inSameDayAs: original) {
+                                store.moveMilestoneDate(m.id, in: roadmap.project.id, to: day)
+                            }
+                        } : nil)
+                    .modifier(OpenHandCursor(enabled: movable))
+                    .help(movable ? "\(m.title) · drag to change its date" : m.title)
+                    .contextMenu { MilestoneActions(milestone: m, projectId: roadmap.project.id) }
+                labels(point, next: i + 1 < shown.count ? shown[i + 1].x : nil, width: width, isNextUp: isNextUp, dragging: dx != 0)
             }
-            if points.isEmpty {
-                Text(roadmap.isEmpty ? "No milestones yet" : "No dated milestones" + (roadmap.later.isEmpty ? "" : " · \(roadmap.later.count) in Later"))
+            if later > 0 {
+                Text("+\(later) later")
                     .font(Focus.meta)
                     .foregroundColor(Focus.text3)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 6)
                     .background(Focus.raised)
-                    .offset(x: max(todayX + 16, 24), y: 18)
+                    .fixedSize()
+                    .frame(width: width, alignment: .trailing)
+                    .offset(y: Self.lineY - 8)
+            }
+            if points.isEmpty {
+                Text(roadmap.undated.isEmpty ? "Nothing dated" : "Set dates to put \(roadmap.undated.count == 1 ? "it" : "them") on the timeline")
+                    .font(Focus.meta)
+                    .foregroundColor(Focus.text3)
+                    .fixedSize()
+                    .offset(x: max(todayX + 16, 24), y: Self.lineY - 8)
             }
         }
-        .frame(width: width, height: 66, alignment: .topLeading)
+        .frame(width: width, height: RoadmapTimeline.laneHeight, alignment: .topLeading)
         .clipped()
+    }
+
+    /// The name above the line and the date below it, from the diamond toward the next one
+    @ViewBuilder
+    private func labels(_ point: (summary: MilestoneSummary, x: CGFloat, date: Date), next: CGFloat?, width: CGFloat,
+                        isNextUp: Bool, dragging: Bool) -> some View {
+        let m = point.summary.milestone
+        let overdue = point.summary.health == .overdue
+        let room = (next ?? width + 8) - point.x - 6
+        let trailing = next == nil && room < 90
+        let labelWidth = trailing ? min(220, max(60, point.x)) : min(240, max(36, room))
+        let x = trailing ? point.x + 8 - labelWidth : point.x - 8
+        let dateText = m.isReached
+            ? "reached \(m.reachedAt.map(RoadmapFormat.day) ?? "")"
+            : RoadmapFormat.day(point.date) + (isNextUp || overdue || dragging ? " · \(RoadmapFormat.shortCountdown(point.date))" : "")
+        Group {
+            Text(m.title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(m.isReached ? Focus.text3 : Focus.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: labelWidth, alignment: trailing ? .trailing : .leading)
+                .offset(x: x, y: Self.lineY - 34)
+            Text(dateText)
+                .font(.system(size: 11.5, weight: isNextUp || dragging ? .semibold : .regular))
+                .foregroundColor(dragging ? Focus.liveText : overdue ? Focus.risk : m.isReached ? Focus.text3 : m.textColor)
+                .lineLimit(1)
+                .frame(width: labelWidth, alignment: trailing ? .trailing : .leading)
+                .offset(x: x, y: Self.lineY + 15)
+        }
+        .allowsHitTesting(false)
     }
 }
 
 // MARK: - The milestone sheet
 
-/// New milestone or Edit milestone: name, "done when", Now / Next / Later, an optional target date
-/// and, for a new one, a label whose tasks join it.
+/// New milestone or Edit milestone: name, "done when", the date (required), its color and, for a
+/// new one, a label whose tasks join it.
 struct MilestoneEditorSheet: View {
     @EnvironmentObject private var store: TaskStore
     @Environment(\.dismiss) private var dismiss
@@ -853,13 +1012,24 @@ struct MilestoneEditorSheet: View {
 
     @State private var title = ""
     @State private var doneWhen = ""
-    @State private var stage: MilestoneStage = .next
-    /// The target date; empty means no date
     @State private var date: Date?
+    /// Picked by hand; nil follows the suggestion for the date
+    @State private var pickedColor: UInt32?
     @State private var labelId: UUID?
     @FocusState private var titleFocused: Bool
 
     private var existing: Milestone? { request.milestoneId.flatMap { store.milestone($0, in: request.projectId) } }
+
+    /// The project's other milestones
+    private var others: [Milestone] { store.milestones(of: request.projectId).filter { $0.id != request.milestoneId } }
+
+    private var color: UInt32 {
+        pickedColor ?? existing?.colorHex ?? MilestoneRules.freshColor(for: date, among: others)
+    }
+
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (date != nil || existing?.isReached == true)
+    }
 
     var body: some View {
         let project = store.project(request.projectId)
@@ -897,25 +1067,48 @@ struct MilestoneEditorSheet: View {
             }
             .padding(.bottom, 14)
 
-            if existing?.isReached != true {
-                FocusLabeled(label: "When") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        FocusTabs(options: MilestoneStage.allCases.map { ($0, $0.title) }, selection: $stage)
-                        Text(stage.hint).font(.system(size: 12)).foregroundColor(Focus.text3)
-                    }
-                }
-                .padding(.bottom, 14)
-            }
-
-            if stage != .later || existing?.isReached == true {
-                FocusLabeled(label: "Target date") {
-                    DateField(date: date, placeholder: "No date", accessibilityName: "Target date") {
+            FocusLabeled(label: "Date") {
+                VStack(alignment: .leading, spacing: 8) {
+                    DateField(date: date, placeholder: "Pick the day", allowsClear: false, accessibilityName: "Date") {
                         date = $0.map { Calendar.current.startOfDay(for: $0) }
                     }
                     .frame(maxWidth: 260, alignment: .leading)
+                    HStack(spacing: 6) {
+                        ForEach(quickDates, id: \.label) { quick in
+                            let selected = date.map { Calendar.current.isDate($0, inSameDayAs: quick.date) } ?? false
+                            Button(quick.label) { date = quick.date }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .foregroundColor(selected ? Color(hex: color, darkenedBy: 0.2) : Focus.text2)
+                                .padding(.horizontal, 8)
+                                .frame(height: 24)
+                                .background(RoundedRectangle(cornerRadius: Focus.radiusTag).fill(selected ? Color(hex: color).opacity(0.1) : Focus.raised))
+                                .overlay(RoundedRectangle(cornerRadius: Focus.radiusTag).strokeBorder(selected ? Color(hex: color) : Focus.lineStrong, lineWidth: 1))
+                        }
+                    }
+                    if let neighbors = neighborLine {
+                        Text(neighbors).font(.system(size: 12)).foregroundColor(Focus.text3)
+                    }
                 }
-                .padding(.bottom, 14)
             }
+            .padding(.bottom, 14)
+
+            FocusLabeled(label: "Color") {
+                HStack(spacing: 10) {
+                    ForEach(MilestoneRules.palette, id: \.self) { hex in
+                        Button { pickedColor = hex } label: {
+                            Circle().fill(Color(hex: hex))
+                                .frame(width: 22, height: 22)
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(hex == color ? Color(hex: hex) : .clear, lineWidth: 2))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(hex == color ? "Color, selected" : "Color")
+                    }
+                }
+            }
+            .padding(.bottom, 14)
 
             if existing == nil, !labelChoices.isEmpty {
                 FocusLabeled(label: "Bring in tasks") {
@@ -947,7 +1140,8 @@ struct MilestoneEditorSheet: View {
                 Button(existing == nil ? "Add milestone" : "Save", action: save)
                     .buttonStyle(.focus(.primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
+                    .help(date == nil ? "Pick the day first" : "")
             }
             .padding(.top, 6)
         }
@@ -959,12 +1153,38 @@ struct MilestoneEditorSheet: View {
             if let existing {
                 title = existing.title
                 doneWhen = existing.doneWhen
-                stage = existing.stage
                 date = existing.targetDate
-            } else {
-                stage = request.stage
             }
             titleFocused = true
+        }
+    }
+
+    private var quickDates: [(label: String, date: Date)] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let week = cal.date(byAdding: .day, value: 7, to: today) ?? today
+        let twoWeeks = cal.date(byAdding: .day, value: 14, to: today) ?? today
+        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: today)) ?? today
+        let endOfMonth = cal.date(byAdding: DateComponents(month: 1, day: -1), to: monthStart) ?? today
+        let month = cal.date(byAdding: .month, value: 1, to: today) ?? today
+        var list = [("In 1 week", week), ("In 2 weeks", twoWeeks)]
+        if endOfMonth > twoWeeks || endOfMonth < week { list.append(("End of month", endOfMonth)) }
+        list.append(("In a month", month))
+        return list.filter { $0.1 > today }.map { (label: $0.0, date: $0.1) }
+    }
+
+    /// "Between Deploy (Dec 18) and Switch Traffic (Jan 15)"
+    private var neighborLine: String? {
+        guard let date else { return nil }
+        let dated = others.filter { !$0.isReached }.compactMap { m in m.targetDate.map { (m, $0) } }.sorted { $0.1 < $1.1 }
+        let before = dated.last { $0.1 <= date }
+        let after = dated.first { $0.1 > date }
+        func name(_ p: (Milestone, Date)) -> String { "\(p.0.title) (\(RoadmapFormat.day(p.1)))" }
+        switch (before, after) {
+        case let (b?, a?): return "Between \(name(b)) and \(name(a))"
+        case let (b?, nil): return "After \(name(b))"
+        case let (nil, a?): return "Before \(name(a))"
+        default: return nil
         }
     }
 
@@ -978,20 +1198,14 @@ struct MilestoneEditorSheet: View {
     }
 
     private func save() {
+        guard canSave else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let target: Date? = stage != .later ? date : nil
         if let existing {
-            store.undoGroup("Edit milestone") {
-                if !existing.isReached, stage != existing.stage {
-                    store.setMilestoneStage(existing.id, in: request.projectId, stage)
-                }
-                store.updateMilestone(existing.id, in: request.projectId, title: name, doneWhen: doneWhen,
-                                      targetDate: .some(existing.isReached ? date : target))
-            }
+            store.updateMilestone(existing.id, in: request.projectId, title: name, doneWhen: doneWhen,
+                                  targetDate: date, colorHex: color)
         } else {
-            store.addMilestone(to: request.projectId, title: name, doneWhen: doneWhen, stage: stage,
-                               targetDate: target, labelId: labelId)
+            store.addMilestone(to: request.projectId, title: name, doneWhen: doneWhen, targetDate: date,
+                               colorHex: color, labelId: labelId)
         }
         dismiss()
     }

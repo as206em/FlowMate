@@ -91,9 +91,6 @@ final class TasksViewModel: ObservableObject {
     @Published var savingView: SaveViewRequest?
     /// The milestone sheet (a new milestone, or editing one)
     @Published var milestoneEditor: MilestoneEditRequest?
-    /// The milestone being dragged on a roadmap screen, and the drop spot under it
-    @Published var draggingMilestone: MilestoneDrag?
-    @Published var milestoneDropKey: String?
     /// The tab on screen. Each scope remembers its own (`tabByScope`), so a project opens on its last tab.
     @Published var tab: Tab = .list {
         didSet {

@@ -140,7 +140,8 @@ struct TaskInspector: View {
             selection: Binding(get: { task.milestoneId }, set: { store.setMilestone([task.id], $0) }),
             title: { id in
                 guard let id, let m = store.milestone(id, in: task.projectId) else { return "None" }
-                return m.isReached ? "\(m.title) (reached)" : "\(m.title) · \(m.stage.title)"
+                if m.isReached { return "\(m.title) (reached)" }
+                return m.targetDate.map { "\(m.title) · \(RoadmapFormat.day($0))" } ?? m.title
             }
         )
         .help("The roadmap milestone this task counts toward")

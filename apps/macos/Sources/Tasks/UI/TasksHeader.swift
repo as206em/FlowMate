@@ -97,21 +97,20 @@ struct TasksHeader: View {
             Spacer(minLength: 12)
         case .roadmap:
             if let projectId = model.scope.projectId {
-                Text("One Now, then Next, then Later. Progress comes from each milestone's tasks.")
+                Text("Milestones are steps on dates. Progress comes from each milestone's tasks.")
                     .font(Focus.meta)
                     .foregroundColor(Focus.text3)
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 Button {
-                    let hasNow = store.roadmap(of: projectId)?.now != nil
-                    model.milestoneEditor = MilestoneEditRequest(projectId: projectId, stage: hasNow ? .next : .now)
+                    model.milestoneEditor = MilestoneEditRequest(projectId: projectId)
                 } label: {
                     Label("Milestone", systemImage: "plus")
                 }
                 .buttonStyle(.focus(compact: true))
                 .help("Add a milestone to this project's roadmap")
             } else {
-                Text("Every project's milestones. Drag a diamond to move its date; click a project to plan it.")
+                Text("Every project's milestones by date. Drag a diamond to move it; click a project to plan it.")
                     .font(Focus.meta)
                     .foregroundColor(Focus.text3)
                     .lineLimit(1)

@@ -293,7 +293,7 @@ struct Project: Identifiable, Codable, Equatable, Sendable {
     var impact: Int?
     /// The type new tasks of the project get when nothing else picks one; nil leaves them untyped.
     var defaultTypeId: UUID?
-    /// The roadmap: reached milestones first, then the one Now, Next in order, Later
+    /// The roadmap: reached milestones first, then open ones by date, each with a color
     /// (MilestoneRules.normalized keeps that shape)
     var milestones: [Milestone]
 

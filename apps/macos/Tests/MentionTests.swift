@@ -38,7 +38,7 @@ final class MentionTests: XCTestCase {
         let store = TaskStore(repository: InMemoryWorkspaceRepository(.empty), saveDelay: 0.05)
         await store.load()
         let pid = store.addProject(name: "Launch site")!
-        let mid = store.addMilestone(to: pid, title: "Launch beta", stage: .now)!
+        let mid = store.addMilestone(to: pid, title: "Launch beta", targetDate: Date())!
         let tid = store.addTask(title: "Write launch post", projectId: pid)!
         let found = store.mentionCandidates("launch").map(\.mention)
         XCTAssertEqual(Set(found), [.project(pid), .milestone(projectId: pid, id: mid), .task(tid)])
