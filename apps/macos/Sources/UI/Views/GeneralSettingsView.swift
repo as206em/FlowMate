@@ -62,7 +62,7 @@ struct GeneralSettingsView: View {
 
             FocusSection(
                 title: "Task hotkeys",
-                subtitle: "Optional shortcuts that work over any app. Both are off until you record one."
+                subtitle: "Optional shortcuts that work over any app. Each is off until you record one."
             ) {
                 VStack(alignment: .leading, spacing: 16) {
                     hotkey(
@@ -78,6 +78,13 @@ struct GeneralSettingsView: View {
                         shortcut: appState.menuSearchShortcut,
                         error: appState.menuSearchShortcutError,
                         set: { appState.updateMenuSearchShortcut($0) }
+                    )
+                    hotkey(
+                        label: "Open the countdown",
+                        hint: "Opens the flip-card countdown over any app, or brings a running one forward; press it again on the setup card to close it",
+                        shortcut: appState.countdownShortcut,
+                        error: appState.countdownShortcutError,
+                        set: { appState.updateCountdownShortcut($0) }
                     )
                 }
             }
@@ -188,6 +195,7 @@ struct GeneralSettingsView: View {
             appState.quickAddShortcutError = nil
             appState.timerShortcutError = nil
             appState.menuSearchShortcutError = nil
+            appState.countdownShortcutError = nil
             appState.refreshLaunchAtLogin()
             appState.refreshAccessibilityPermission()
         }

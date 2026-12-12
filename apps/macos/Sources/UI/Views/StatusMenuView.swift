@@ -251,6 +251,7 @@ struct StatusMenuView: View {
             Text(AppChannel.current.displayName).font(.system(size: 14, weight: .semibold)).foregroundColor(Focus.text)
             Spacer(minLength: 8)
             connectionStatus
+            CountdownMenuButton()
         }
         .padding(.horizontal, 14)
         .frame(height: 42)
@@ -318,6 +319,36 @@ private struct RecentResultRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+/// The hourglass in the header: opens the floating countdown card (or shows the running one)
+private struct CountdownMenuButton: View {
+    @ObservedObject private var countdown = Countdown.shared
+    @State private var hovering = false
+
+    var body: some View {
+        let active = countdown.phase != .setting
+        Button {
+            MenuBarPanel.close()
+            CountdownPanel.show()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "timer").font(.system(size: 12, weight: .semibold))
+                if active {
+                    Text(Countdown.clock(countdown.remaining)).font(Focus.clock)
+                }
+            }
+            .foregroundColor(active ? Focus.liveText : Focus.text2)
+            .padding(.horizontal, 7)
+            .frame(minWidth: 28, minHeight: 28)
+            .background(RoundedRectangle(cornerRadius: Focus.radiusControl).fill(hovering ? Focus.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(active ? "Show the countdown" : "Countdown")
+        .accessibilityLabel(active ? "Show the countdown" : "Start a countdown")
     }
 }
 

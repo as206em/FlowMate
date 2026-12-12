@@ -16,6 +16,8 @@ enum PaletteCommand: Hashable, Sendable {
     case goToOverview
     case toggleArchived
     case pauseAllTimers
+    /// The floating countdown card
+    case countdown
     case openSettings
     case showShortcuts
     case focusSidebar
@@ -137,6 +139,7 @@ extension TasksViewModel {
             commands += [.duplicate, .delete]
         }
         if store.hasRunningTimers { commands.append(.pauseAllTimers) }
+        commands.append(.countdown)
         if !scope.isToday {
             commands.append(.showOverdue)
             commands += availableGroupings.filter { $0 != grouping || effectiveTab != .list }.map(PaletteCommand.groupBy)
@@ -167,6 +170,7 @@ extension TasksViewModel {
         case .goToOverview: return "Go to Overview"
         case .toggleArchived: return showingArchived ? "Hide archived projects" : "Show archived projects"
         case .pauseAllTimers: return "Pause all timers"
+        case .countdown: return Countdown.shared.phase == .setting ? "Start a countdown…" : "Show the countdown"
         case .openSettings: return "Open settings"
         case .showShortcuts: return "Show keyboard shortcuts"
         case .focusSidebar: return "Move to the sidebar"
@@ -200,6 +204,7 @@ extension TasksViewModel {
         case .goToOverview: return ["portfolio", "all projects", "dashboard", "slipping"]
         case .toggleArchived: return ["sidebar", "archive"]
         case .pauseAllTimers: return ["stop timers"]
+        case .countdown: return ["timer", "alarm", "pomodoro", "count down"]
         case .openSettings: return ["preferences"]
         case .showShortcuts: return ["help", "keys"]
         case .focusSidebar: return ["sidebar"]
@@ -297,6 +302,8 @@ extension TasksViewModel {
             let count = store.runningTasks.count
             store.pauseAllTimers()
             if count > 0 { show(Toast(message: count == 1 ? "Timer paused" : "\(count) timers paused")) }
+        case .countdown:
+            CountdownPanel.show()
         case .openSettings:
             Self.openSettings()
         case .showShortcuts:

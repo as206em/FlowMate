@@ -51,6 +51,9 @@ final class AppState: ObservableObject {
     /// Global shortcut that opens the menu bar panel with its search focused ("" = off)
     @Published private(set) var menuSearchShortcut: String = ""
     @Published var menuSearchShortcutError: String?
+    /// Global shortcut that opens the floating countdown card ("" = off)
+    @Published private(set) var countdownShortcut: String = ""
+    @Published var countdownShortcutError: String?
     @Published var showDiffByDefault: Bool = true
     @Published var showDialog: Bool = true
     @Published var proofreadingProvider: AIProvider = .ollama
@@ -107,6 +110,7 @@ final class AppState: ObservableObject {
     private let quickAddShortcutManager: KeyboardShortcutManagerProtocol
     private let timerShortcutManager: KeyboardShortcutManagerProtocol
     private let menuSearchShortcutManager: KeyboardShortcutManagerProtocol
+    private let countdownShortcutManager: KeyboardShortcutManagerProtocol
     private let clipboardService: ClipboardServiceProtocol
     private let promptBuilder: PromptBuilderProtocol
     private let proofreadingService: ProofreadingServiceProtocol
@@ -130,6 +134,7 @@ final class AppState: ObservableObject {
         quickAddShortcutManager: KeyboardShortcutManagerProtocol? = nil,
         timerShortcutManager: KeyboardShortcutManagerProtocol? = nil,
         menuSearchShortcutManager: KeyboardShortcutManagerProtocol? = nil,
+        countdownShortcutManager: KeyboardShortcutManagerProtocol? = nil,
         clipboardService: ClipboardServiceProtocol? = nil,
         promptBuilder: PromptBuilderProtocol? = nil,
         proofreadingService: ProofreadingServiceProtocol? = nil
@@ -151,6 +156,10 @@ final class AppState: ObservableObject {
             alsoWhenActive: true,
             passesThroughLocally: { MainActor.assumeIsolated { ShortcutRecorder.isRecording } }
         )
+        self.countdownShortcutManager = countdownShortcutManager ?? KeyboardShortcutManager(
+            alsoWhenActive: true,
+            passesThroughLocally: { MainActor.assumeIsolated { ShortcutRecorder.isRecording } }
+        )
         self.clipboardService = clipboardService ?? ClipboardService()
         self.promptBuilder = promptBuilder ?? PromptBuilder()
         self.proofreadingService = proofreadingService ?? ProofreadingService()
@@ -164,6 +173,7 @@ final class AppState: ObservableObject {
         setupQuickAddShortcut()
         setupTimerShortcut()
         setupMenuSearchShortcut()
+        setupCountdownShortcut()
         setupDictation()
         TasksViewModel.openSettings = { [weak self] in self?.showSettings(nil) }
         checkConnection()
@@ -179,6 +189,7 @@ final class AppState: ObservableObject {
         quickAddShortcutManager.removeShortcut()
         timerShortcutManager.removeShortcut()
         menuSearchShortcutManager.removeShortcut()
+        countdownShortcutManager.removeShortcut()
         monitorTask?.cancel()
     }
 
@@ -214,6 +225,11 @@ final class AppState: ObservableObject {
         menuSearchShortcut = config.app.menuSearchShortcut
         if [keyboardShortcut, quickAddShortcut, timerShortcut].contains(where: { KeyboardShortcutManager.isSameShortcut(menuSearchShortcut, $0) }) {
             menuSearchShortcut = ""
+        }
+        countdownShortcut = config.app.countdownShortcut
+        if [keyboardShortcut, quickAddShortcut, timerShortcut, menuSearchShortcut]
+            .contains(where: { KeyboardShortcutManager.isSameShortcut(countdownShortcut, $0) }) {
+            countdownShortcut = ""
         }
         appearance = config.app.theme
         maxHistoryItems = config.app.maxHistoryItems
@@ -341,6 +357,7 @@ final class AppState: ObservableObject {
             setupQuickAddShortcut()
             setupTimerShortcut()
             setupMenuSearchShortcut()
+            setupCountdownShortcut()
         }
     }
 
@@ -465,7 +482,7 @@ final class AppState: ObservableObject {
     // MARK: - Task hotkeys (timer, menu bar search)
 
     /// The global shortcuts, so two features never listen for the same keys.
-    enum GlobalShortcut { case proofreading, quickAdd, timer, menuSearch }
+    enum GlobalShortcut { case proofreading, quickAdd, timer, menuSearch, countdown }
 
     /// What already uses these keys, in words ("the proofreading shortcut"), or nil.
     func shortcutOwner(_ shortcut: String, except kind: GlobalShortcut) -> String? {
@@ -474,6 +491,7 @@ final class AppState: ObservableObject {
             (.quickAdd, quickAddShortcut, "the Quick add shortcut"),
             (.timer, timerShortcut, "the timer shortcut"),
             (.menuSearch, menuSearchShortcut, "the menu bar search shortcut"),
+            (.countdown, countdownShortcut, "the countdown shortcut"),
         ]
         return owners.first { $0.0 != kind && !$0.1.isEmpty && KeyboardShortcutManager.isSameShortcut(shortcut, $0.1) }?.2
     }
@@ -548,6 +566,36 @@ final class AppState: ObservableObject {
         menuSearchShortcut = shortcut
         setupMenuSearchShortcut()
         configurationManager.updateAppSettings { $0.menuSearchShortcut = shortcut }
+        return true
+    }
+
+    @discardableResult
+    private func setupCountdownShortcut() -> Bool {
+        TasksShortcutsHelp.countdownShortcutKeys = countdownShortcut.isEmpty ? nil : Self.keyCaps(countdownShortcut)
+        guard !countdownShortcut.isEmpty else {
+            countdownShortcutManager.removeShortcut()
+            return true
+        }
+        return countdownShortcutManager.setupShortcut(countdownShortcut) {
+            Task { @MainActor in
+                guard !ShortcutRecorder.isRecording else { return }
+                CountdownPanel.toggleFromShortcut()
+            }
+        }
+    }
+
+    /// Sets the "Open the countdown" hotkey; "" turns it off. Same rules as the timer one.
+    @discardableResult
+    func updateCountdownShortcut(_ shortcut: String) -> Bool {
+        let shortcut = shortcut.trimmingCharacters(in: .whitespaces)
+        if let error = validateTaskHotkey(shortcut, kind: .countdown) {
+            countdownShortcutError = error
+            return false
+        }
+        countdownShortcutError = nil
+        countdownShortcut = shortcut
+        setupCountdownShortcut()
+        configurationManager.updateAppSettings { $0.countdownShortcut = shortcut }
         return true
     }
 
