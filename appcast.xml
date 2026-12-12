@@ -6,6 +6,15 @@
     <description>FlowMate updates</description>
     <language>en</language>
     <item>
+      <title>Version 1.1.20</title>
+      <pubDate>Sat, 12 Dec 2026 18:16:53 +0000</pubDate>
+      <sparkle:version>202612121807</sparkle:version>
+      <sparkle:shortVersionString>1.1.20</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[## What's Changed<br>* Countdown: a floating flip-card timer over every app by @as206em in https://github.com/as206em/FlowMate/pull/19<br><br><br>**Full Changelog**: https://github.com/as206em/FlowMate/compare/v1.1.19...v1.1.20]]></description>
+      <enclosure url="https://github.com/as206em/FlowMate/releases/download/v1.1.20/FlowMate-1.1.20.zip" length="13035051" type="application/octet-stream" sparkle:edSignature="1l+KIr8HugFPKMkkV8WoigpQ8A4OSv0GoKdIao9EETNoYSDEzZLUzQWrd8iMUDe9VxPUQjZelk76WK7yoA86CA=="/>
+    </item>
+    <item>
       <title>Version 1.1.19</title>
       <pubDate>Sat, 12 Dec 2026 10:13:29 +0000</pubDate>
       <sparkle:version>202612121005</sparkle:version>
