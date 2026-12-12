@@ -326,7 +326,7 @@ final class TaskStore: ObservableObject {
         copy.normalizeLabels()
         // Tasks carry only types that exist; closed tasks drop their Next best nudges
         copy.normalizeTypes()
-        // Roadmaps keep one Now each; tasks only point at their own project's milestones
+        // Roadmaps stay in date order; tasks only point at their own project's milestones
         copy.normalizeMilestones()
         // Preferences forget deleted projects and tasks (last project, Keep answers, sleep prompt)
         copy.normalizePreferences()
