@@ -140,6 +140,8 @@ extension TaskStore {
     /// - Unfinished active tasks follow `unfinished`: stay for the new sprint, go to the backlog,
     ///   or close with the old sprint.
     /// - Next-sprint tasks become active.
+    /// - Done or canceled tasks left in the backlog or a later sprint close with it too, so
+    ///   finished work never sits in the backlog.
     /// - The sprint is kept in `pastSprints` with its dates, goal and tasks, and its numbers:
     ///   planned and done expected time, time tracked in its dates and the capacity it had.
     /// - The new sprint gets the next number, starts on the day you complete it (so dates never
@@ -189,6 +191,14 @@ extension TaskStore {
                             ws.tasks[i].updatedAt = now
                         }
                     }
+                case .next where ws.tasks[i].isClosed:
+                    // Done ahead of time: it closes with this sprint rather than carrying on
+                    sprintTasks.append(ws.tasks[i].id)
+                    if ws.tasks[i].isDone { doneTasks.append(ws.tasks[i].id) }
+                    ws.tasks[i].sprintSlot = .closed
+                    ws.tasks[i].closedSprintNumber = old.number
+                    ws.tasks[i].laterSprint = nil
+                    ws.tasks[i].updatedAt = now
                 case .next:
                     // The next sprint becomes the active one; tasks planned further ahead stay
                     // planned (their sprint is one place closer now)
@@ -198,7 +208,19 @@ extension TaskStore {
                         ws.tasks[i].laterSprint = nil
                         ws.tasks[i].updatedAt = now
                     }
-                default:
+                case .backlog:
+                    // Done (or canceled) work never waits in the backlog: it closes with the
+                    // sprint. Finished during the sprint, it counts toward it.
+                    guard ws.tasks[i].isClosed else { break }
+                    if (ws.tasks[i].completedAt ?? ws.tasks[i].updatedAt) >= old.startDate {
+                        sprintTasks.append(ws.tasks[i].id)
+                        if ws.tasks[i].isDone { doneTasks.append(ws.tasks[i].id) }
+                    }
+                    ws.tasks[i].sprintSlot = .closed
+                    ws.tasks[i].closedSprintNumber = old.number
+                    ws.tasks[i].laterSprint = nil
+                    ws.tasks[i].updatedAt = now
+                case .closed:
                     break
                 }
             }
