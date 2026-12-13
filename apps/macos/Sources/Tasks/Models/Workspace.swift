@@ -156,7 +156,25 @@ struct Workspace: Codable, Equatable, Sendable {
         ws.normalizeMilestones()
         if addStats { ws.addPastSprintStats() }
         if liftSprints { ws.liftProjectSprints() }
+        ws.closeStaleBacklogTasks()
         return ws
+    }
+
+    /// Done or canceled tasks left in the backlog (or planned ahead) from before the current sprint
+    /// started go to the past sprint they were finished in, so they stop showing in the backlog.
+    /// Older builds only closed finished tasks of the active sprint. Ones finished in this sprint
+    /// stay until it's completed, which closes them with it.
+    mutating func closeStaleBacklogTasks() {
+        let participating = Set(projects.filter(\.usesSprints).map(\.id))
+        let past = pastSprints.sorted { $0.startDate < $1.startDate }
+        for i in tasks.indices where participating.contains(tasks[i].projectId) && tasks[i].isClosed {
+            guard tasks[i].sprintSlot == .backlog || tasks[i].sprintSlot == .next else { continue }
+            let finished = tasks[i].completedAt ?? tasks[i].updatedAt
+            guard finished < sprint.startDate else { continue }
+            tasks[i].sprintSlot = .closed
+            tasks[i].laterSprint = nil
+            tasks[i].closedSprintNumber = past.last(where: { $0.startDate <= finished })?.number ?? past.first?.number
+        }
     }
 
     /// Preferences only point at things that exist: the last project used, sample projects, Keep

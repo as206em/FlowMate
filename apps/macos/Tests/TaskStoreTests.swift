@@ -185,7 +185,7 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.task(openActive)?.statusId, WorkflowStatus.inProgress.id)
         XCTAssertEqual(store.task(next)?.sprintSlot, .active)
         XCTAssertEqual(store.task(backlog)?.sprintSlot, .backlog)
-        XCTAssertEqual(store.task(doneBacklog)?.sprintSlot, .backlog)
+        XCTAssertEqual(store.task(doneBacklog)?.sprintSlot, .closed, "done work never stays in the backlog")
         XCTAssertEqual(store.task(otherNext)?.sprintSlot, .active, "the sprint is shared: other projects move on with it")
 
         let sprint = store.sprint
