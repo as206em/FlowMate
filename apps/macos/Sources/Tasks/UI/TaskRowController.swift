@@ -47,6 +47,9 @@ final class TaskRowController: NSObject {
         guard let store, let model else { return }
         switch action {
         case .tomorrow: model.moveToDay([id], .tomorrow, store: store)
+        case .addToSprint:
+            store.moveTask(id, toSlot: .active)
+            model.showUndoToast("Added to \(store.sprintName())", store: store)
         }
     }
 

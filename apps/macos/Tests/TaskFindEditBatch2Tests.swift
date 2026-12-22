@@ -420,9 +420,9 @@ final class TaskFindEditBatch2Tests: XCTestCase {
         let model = TasksViewModel()
         model.select(.project(pid))
         model.tab = .list
-        let a = store.addTask(title: "A", projectId: pid, now: t0)!
-        let b = store.addTask(title: "B", projectId: pid, now: t0)!
-        let c = store.addTask(title: "C", projectId: pid, now: t0)!
+        let a = store.addTask(title: "A", projectId: pid, sprintSlot: .backlog, now: t0)!
+        let b = store.addTask(title: "B", projectId: pid, sprintSlot: .backlog, now: t0)!
+        let c = store.addTask(title: "C", projectId: pid, sprintSlot: .backlog, now: t0)!
         store.setStatus(c, .inProgress)
 
         XCTAssertEqual(model.visibleTasks(store).map(\.id), [a, b, c], "To do, then In progress")

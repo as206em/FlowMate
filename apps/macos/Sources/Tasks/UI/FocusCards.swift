@@ -205,13 +205,48 @@ struct StartNextCard: View {
 
 // MARK: - Sprint card
 
-/// The sprint plan's one place for the sprint's numbers.
+/// A project's one line about the sprint, with the way to it.
+struct SprintLinkRow: View {
+    @EnvironmentObject private var store: TaskStore
+    @EnvironmentObject private var model: TasksViewModel
+    let scope: TaskScope
+
+    var body: some View {
+        let now = store.sprintTasks(slot: .active, in: scope).filter { !$0.isClosed }.count
+        let next = store.sprintTasks(slot: .next, in: scope).filter { !$0.isClosed }.count
+        HStack {
+            Spacer(minLength: 0)
+            Button("\(now) in \(store.sprint.name)" + (next > 0 ? " · \(next) next" : "") + " →") {
+                model.select(.all)
+                model.tab = .list
+                model.options.grouping = .sprint
+            }
+            .buttonStyle(.focus())
+            .help("Open the sprint")
+        }
+    }
+}
+
+struct SprintHistoryBackRow: View {
+    @EnvironmentObject private var model: TasksViewModel
+
+    var body: some View {
+        HStack {
+            Button("← Sprint") { model.showingSprintHistory = false }
+                .buttonStyle(.focus())
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// The Sprints page's card: which sprint, how full it is, and "Plan" for the rest of its numbers.
 struct SprintCard: View {
     @EnvironmentObject private var store: TaskStore
     @EnvironmentObject private var model: TasksViewModel
     let scope: TaskScope
 
     @State private var showingMenu = false
+    @State private var showingPlan = false
 
     /// The planned bar and the Make / Reach bar side by side, the same thickness
     static let barHeight: CGFloat = 10
@@ -224,76 +259,92 @@ struct SprintCard: View {
 
     private func content(now: Date) -> some View {
         let sprint = store.sprint
-        let load = store.slotLoad(scope: scope, slot: .active, now: now)
-        let mix = store.sprintMix(scope: scope)
+        let next = model.sprintPlanShowsNext
+        let load = store.slotLoad(scope: scope, slot: next ? .next : .active, now: now)
         let day = PortfolioRules.sprintDay(sprint, now: now)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text(sprint.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Focus.text)
-                Text("· \(sprint.dateRange) · \(daysLeft(day))").font(Focus.meta).foregroundColor(Focus.text3).lineLimit(1)
-                if !sprint.goal.isEmpty {
+                Text(next ? sprint.nextName : sprint.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Focus.text)
+                Text(next ? "· \(sprint.nextDateRange)" : "· \(sprint.dateRange) · \(daysLeft(day))")
+                    .font(Focus.meta).foregroundColor(Focus.text3).lineLimit(1)
+                if !next, !sprint.goal.isEmpty {
                     Text("· \(sprint.goal)").font(Focus.meta).foregroundColor(Focus.text2).lineLimit(1)
                 }
                 Spacer(minLength: 8)
+                Picker("Sprint", selection: $model.sprintPlanShowsNext) {
+                    Text("This").tag(false)
+                    Text("Next").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
                 Button { showingMenu = true } label: {
                     Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).frame(width: 18)
                 }
                 .buttonStyle(.focus(.ghost))
-                .help("Goal, dates, Reach target, Plan sprints, Complete sprint")
+                .help("Goal, dates, Reach target, History, Plan sprints, Complete sprint")
                 .accessibilityLabel("Sprint menu")
                 .popover(isPresented: $showingMenu, arrowEdge: .bottom) {
                     SprintMenu(scope: scope, close: { showingMenu = false })
                         .environmentObject(store)
                         .environmentObject(model)
                 }
-                Button("Fill sprint") { SprintActions.fill(scope: scope, store: store, model: model) }
-                    .buttonStyle(.focus(.primary))
-                    .help(GroupHeaderAction.fillToCapacity(scope: scope).help)
             }
-            HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(Focus.durationString(minutes: load.plannedMinutes)).font(Focus.rowStrong.monospacedDigit())
-                            .foregroundColor(CapacityColors.color(load.level) == Focus.text3 ? Focus.text : CapacityColors.color(load.level))
-                        Text(load.capacityMinutes.map { "of \(Focus.durationString(minutes: $0)) planned" } ?? "planned")
-                            .font(Focus.meta).foregroundColor(Focus.text3)
-                        Spacer(minLength: 0)
-                        Text("\(store.sprintCompletion(scope: scope).percentText) done")
-                            .font(Focus.meta.monospacedDigit()).foregroundColor(Focus.text3)
-                    }
-                    PlanBar(fraction: fraction(load.plannedMinutes, load.capacityMinutes), level: load.level, height: SprintCard.barHeight)
-                    if load.capacityMinutes == nil {
-                        Text("Set Hours per week in the project's settings to plan against your capacity.")
-                            .font(Focus.meta).foregroundColor(Focus.text3)
-                    }
+            HStack(spacing: 12) {
+                PlanBar(fraction: fraction(load.plannedMinutes, load.capacityMinutes), level: load.level, height: SprintCard.barHeight)
+                Text(Focus.durationString(minutes: load.plannedMinutes)
+                     + (load.capacityMinutes.map { " of \(Focus.durationString(minutes: $0))" } ?? "") + " planned"
+                     + (next ? "" : " · \(store.sprintCompletion(scope: scope).percentText) done"))
+                    .font(Focus.meta.monospacedDigit())
+                    .foregroundColor(CapacityColors.color(load.level))
+                    .fixedSize()
+                if !next {
+                    Button(showingPlan ? "Hide plan" : "Plan") { showingPlan.toggle() }
+                        .buttonStyle(.focus())
+                        .help("Make and Reach, capacity per project, Fill sprint")
                 }
-                .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text("Make \(Focus.durationString(minutes: mix.makeMinutes))").font(Focus.rowStrong.monospacedDigit())
-                        Text("·").foregroundColor(Focus.text3)
-                        Text("Reach \(Focus.durationString(minutes: mix.reachMinutes))").font(Focus.rowStrong.monospacedDigit())
-                            .foregroundColor(MixColors.reachText)
-                        Spacer(minLength: 0)
-                        Text(mix.targetPercent.map { "target \($0)% Reach" } ?? "no target")
-                            .font(Focus.meta).foregroundColor(Focus.text3)
-                    }
-                    SprintMixBar(mix: mix, height: SprintCard.barHeight)
-                    if let sentence = MixWords.sentence(mix, picking: false) {
-                        Text(sentence).font(Focus.meta.weight(.semibold)).foregroundColor(Focus.progressTint.text)
-                    } else if !mix.hasTypedWork {
-                        Text("No typed tasks planned yet.").font(Focus.meta).foregroundColor(Focus.text3)
-                    }
-                }
-                .frame(maxWidth: .infinity)
             }
-            if scope.projectId == nil {
-                projectRows(now: now)
-            }
+            if showingPlan && !next { plan(now: now, hasCapacity: load.capacityMinutes != nil) }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .focusPanel()
+    }
+
+    @ViewBuilder
+    private func plan(now: Date, hasCapacity: Bool) -> some View {
+        let mix = store.sprintMix(scope: scope)
+        FocusDivider()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Make \(Focus.durationString(minutes: mix.makeMinutes))").font(Focus.rowStrong.monospacedDigit())
+                Text("·").foregroundColor(Focus.text3)
+                Text("Reach \(Focus.durationString(minutes: mix.reachMinutes))").font(Focus.rowStrong.monospacedDigit())
+                    .foregroundColor(MixColors.reachText)
+                Spacer(minLength: 0)
+                Text(mix.targetPercent.map { "target \($0)% Reach" } ?? "no target")
+                    .font(Focus.meta).foregroundColor(Focus.text3)
+            }
+            SprintMixBar(mix: mix, height: SprintCard.barHeight)
+            if let sentence = MixWords.sentence(mix, picking: false) {
+                Text(sentence).font(Focus.meta.weight(.semibold)).foregroundColor(Focus.progressTint.text)
+            } else if !mix.hasTypedWork {
+                Text("No typed tasks planned yet.").font(Focus.meta).foregroundColor(Focus.text3)
+            }
+        }
+        if scope.projectId == nil {
+            projectRows(now: now)
+        }
+        if !hasCapacity {
+            Text("Set Hours per week in a project's settings to plan against your capacity.")
+                .font(Focus.meta).foregroundColor(Focus.text3)
+        }
+        HStack {
+            Spacer(minLength: 0)
+            Button("Fill sprint") { SprintActions.fill(scope: scope, store: store, model: model) }
+                .buttonStyle(.focus(.primary))
+                .help(GroupHeaderAction.fillToCapacity(scope: scope).help)
+        }
     }
 
     /// All projects: each sprint project's plan against its own capacity.

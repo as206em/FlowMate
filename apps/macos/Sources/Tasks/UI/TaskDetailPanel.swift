@@ -63,7 +63,7 @@ private struct TaskSprintCrumb: View {
     var body: some View {
         if task.sprintSlot == .closed {
             FocusCrumb(text: store.sprintLabel(for: task) + " · closed", help: "Show past sprints") {
-                model.showSprints(of: task.projectId)
+                model.showSprintHistory()
             }
         } else {
             FocusCrumb(text: store.sprintLabel(for: task), help: "Change sprint") { picking = true }

@@ -140,6 +140,10 @@ enum TaskTableRow: Equatable, Identifiable {
     case startNext
     /// Sprints: the sprint's numbers in one card
     case sprintCard(TaskScope)
+    /// A project's way to the sprint: how much of it is in this sprint and the next
+    case sprintLink(TaskScope)
+    /// History's way back to the sprint
+    case historyBack
     /// A sentence with one action (List: an empty sprint)
     case notice(id: String, text: String, action: NoticeAction?)
 
@@ -158,6 +162,8 @@ enum TaskTableRow: Equatable, Identifiable {
         case .weekMix: return "week-mix"
         case .startNext: return "start-next"
         case .sprintCard: return "sprint-card"
+        case .sprintLink: return "sprint-link"
+        case .historyBack: return "history-back"
         case let .notice(id, _, _): return "n-" + id
         }
     }
@@ -169,7 +175,7 @@ enum TaskTableRow: Equatable, Identifiable {
         case let .task(info): return info.group
         case let .empty(group, _): return group
         case let .composer(group, _, _, _): return group
-        case .spacer, .sectionTitle, .trackedToday, .velocity, .burnup, .nextBest, .weekMix, .startNext, .sprintCard, .notice: return nil
+        case .spacer, .sectionTitle, .trackedToday, .velocity, .burnup, .nextBest, .weekMix, .startNext, .sprintCard, .sprintLink, .historyBack, .notice: return nil
         }
     }
 
@@ -196,7 +202,8 @@ enum TaskTableRow: Equatable, Identifiable {
         case .nextBest: return 320
         case .weekMix: return 84
         case .startNext: return 96
-        case .sprintCard: return 150
+        case .sprintCard: return 90
+        case .sprintLink, .historyBack: return 30
         case .notice: return 48
         }
     }
@@ -407,6 +414,10 @@ struct TaskTableCell: View {
             StartNextCard()
         case let .sprintCard(scope):
             SprintCard(scope: scope)
+        case let .sprintLink(scope):
+            SprintLinkRow(scope: scope)
+        case .historyBack:
+            SprintHistoryBackRow()
         case let .notice(_, text, action):
             NoticeCard(text: text, action: action)
         }
@@ -1026,7 +1037,7 @@ struct NativeTaskTable: NSViewRepresentable {
                 return header(info.key)
             case let .empty(group, _), let .composer(group, _, _, _):
                 return header(group)
-            case .spacer, .sectionTitle, .trackedToday, .velocity, .burnup, .nextBest, .weekMix, .startNext, .sprintCard, .notice:
+            case .spacer, .sectionTitle, .trackedToday, .velocity, .burnup, .nextBest, .weekMix, .startNext, .sprintCard, .sprintLink, .historyBack, .notice:
                 // Gap between groups: the group just above it
                 guard let group = rows[..<proposed].last(where: { $0.group != nil })?.group else { return nil }
                 return header(group)

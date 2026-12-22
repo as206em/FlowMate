@@ -157,7 +157,7 @@ final class TaskPowerBatch4Tests: XCTestCase {
 
     func testClickSelection() async {
         let (store, pid) = await makeStore()
-        let ids = (0..<5).map { store.addTask(title: "T\($0)", projectId: pid, now: t0)! }
+        let ids = (0..<5).map { store.addTask(title: "T\($0)", projectId: pid, sprintSlot: .backlog, now: t0)! }
         let model = TasksViewModel()
         model.select(.project(pid))
         model.tab = .list
@@ -299,7 +299,7 @@ final class TaskPowerBatch4Tests: XCTestCase {
 
     func testStepOpenTask() async {
         let (store, pid) = await makeStore()
-        let ids = (0..<3).map { store.addTask(title: "T\($0)", projectId: pid, now: t0)! }
+        let ids = (0..<3).map { store.addTask(title: "T\($0)", projectId: pid, sprintSlot: .backlog, now: t0)! }
         let model = TasksViewModel()
         model.select(.project(pid))
         model.tab = .list

@@ -410,7 +410,8 @@ extension TasksViewModel {
         }
         switch effectiveTab {
         case .list where showsSprintPlan:
-            let groups = sprintGroups(store).filter { groupSort($0.key).isManual }
+            // History's closed tasks keep their order
+            let groups = sprintGroups(store).filter { $0.key != Self.pastSprintsGroupKey && groupSort($0.key).isManual }
             guard !groups.isEmpty else { return nil }
             return (groups.map { $0.tasks.map(\.id) }, false)
         case .list:

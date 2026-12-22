@@ -426,8 +426,8 @@ final class KeyboardSpeedTests: XCTestCase {
 
     func testArrowsFollowTheOpenPanelAndCommandIToggles() async {
         let (store, pid) = await makeStore()
-        let a = store.addTask(title: "A", projectId: pid, now: t0)!
-        let b = store.addTask(title: "B", projectId: pid, now: t0)!
+        let a = store.addTask(title: "A", projectId: pid, sprintSlot: .backlog, now: t0)!
+        let b = store.addTask(title: "B", projectId: pid, sprintSlot: .backlog, now: t0)!
         let model = TasksViewModel()
         model.select(.project(pid))
         model.tab = .list

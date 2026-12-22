@@ -122,38 +122,32 @@ struct TaskListView: View {
     }
 }
 
-/// The tasks grouped by Sprint: one sprint card with every number (dates, plan against capacity, Make / Reach,
-/// per-project capacity, Fill sprint and the ⋯ menu), then the active sprint's tasks, Next, later
-/// sprints and the Backlog (in a project the Backlog comes first). In a project, the old sprints close
-/// the page in one folded group with a Sprint column; the velocity chart shows once there are three to compare.
-/// The search and filter chips narrow every group.
+/// The tasks grouped by Sprint, one job per screen (see `TasksViewModel.sprintPlanKeys`):
+/// - a project shows its Backlog, under a link to what it has in the sprint;
+/// - All projects shows the sprint card and this sprint, or with "Next" the sprints after it;
+/// - History (the sprint menu) shows the old sprints, with the velocity chart once there are three.
+/// A search or filter brings every group back, so nothing that matches is hidden.
 struct SprintPlanView: View {
     @EnvironmentObject private var store: TaskStore
     @EnvironmentObject private var model: TasksViewModel
     let scope: TaskScope
 
     var body: some View {
-        let sprint = store.sprint
         var builder = TaskTableBuilder()
         builder.spacer("top", 4)
-        builder.append(.sprintCard(scope))
-        builder.spacer("after-card", 16)
-        // A project starts with its Backlog, open; the sprints follow, closed, then the old sprints.
-        // All projects shows only the sprints ahead and the backlog (no Suggested, no old sprints)
-        let backlogFirst = model.sprintPlanBacklogFirst
-        if backlogFirst { backlog(&builder, gap: 0) }
-        group(&builder, .active, title: "\(sprint.name) · planned", hint: "",
-              empty: "Nothing in this sprint yet. Drag tasks here from the backlog, or add one with the New task field.",
-              gap: backlogFirst ? 24 : 0, liveHint: nil, composerIsDefault: !backlogFirst)
-        let upcoming = store.upcomingSprints()
-        group(&builder, .next, title: "\(sprint.nextName) · next", hint: upcoming.first?.hint ?? sprint.nextDateRange,
-              empty: "Nothing planned for the next sprint. Drag tasks here to line them up.", gap: 24,
-              liveHint: .sprintLoad(scope: scope, slot: .next))
-        for later in upcoming where later.ahead > 1 {
-            laterGroup(&builder, later)
+        if model.showingSprintHistory {
+            builder.append(.historyBack)
+            builder.spacer("after-back", 12)
+        } else if scope.projectId == nil {
+            builder.append(.sprintCard(scope))
+            builder.spacer("after-card", 16)
+        } else {
+            builder.append(.sprintLink(scope))
+            builder.spacer("after-link", 10)
         }
-        if !backlogFirst { backlog(&builder, gap: 24) }
-        if backlogFirst { pastSprints(&builder) }
+        for (index, key) in model.sprintPlanKeys(store).enumerated() {
+            group(&builder, key, gap: index == 0 ? 0 : 24, composerIsDefault: index == 0)
+        }
         builder.spacer("bottom", 72)
         return TaskTable(
             showProject: scope.projectId == nil,
@@ -170,17 +164,42 @@ struct SprintPlanView: View {
     /// shows "Backlog" and a click there moves it into a sprint; All projects leaves it out.
     private var sprintPlanExcluded: Set<TaskColumn> {
         var columns: Set<TaskColumn> = []
-        if !model.sprintPlanBacklogFirst { columns.insert(.sprint) }
+        if scope.projectId == nil && !model.showingSprintHistory { columns.insert(.sprint) }
         return columns
     }
 
-    /// Every completed sprint in one group, collapsed until opened: "Old sprints  24  5 sprints ·
+    private func group(_ builder: inout TaskTableBuilder, _ key: String, gap: CGFloat, composerIsDefault: Bool) {
+        let sprint = store.sprint
+        if key == TasksViewModel.pastSprintsGroupKey {
+            pastSprints(&builder)
+        } else if key == TasksViewModel.sprintGroupKey(.active) {
+            group(&builder, .active, title: "\(sprint.name) · planned", hint: "",
+                  empty: "Nothing in this sprint yet. Open a project and press + Sprint on a task.",
+                  gap: gap, liveHint: nil, composerIsDefault: composerIsDefault)
+        } else if key == TasksViewModel.sprintGroupKey(.next) {
+            group(&builder, .next, title: "\(sprint.nextName) · next",
+                  hint: store.upcomingSprints().first?.hint ?? sprint.nextDateRange,
+                  empty: "Nothing planned for the next sprint.", gap: gap,
+                  liveHint: .sprintLoad(scope: scope, slot: .next), composerIsDefault: composerIsDefault)
+        } else if key == TasksViewModel.sprintGroupKey(.backlog) {
+            group(&builder, .backlog, title: "Backlog", hint: "",
+                  empty: "No ideas parked for later. Add one with the New task field.", gap: gap,
+                  liveHint: .sprintLoad(scope: scope, slot: .backlog), composerIsDefault: composerIsDefault)
+        } else if let later = store.upcomingSprints().first(where: { TasksViewModel.upcomingGroupKey($0.ahead) == key }) {
+            laterGroup(&builder, later)
+        }
+    }
+
+    /// Every completed sprint in one group: "Old sprints  24  5 sprints ·
     /// 19 done · 64h planned · 70h tracked". Its tasks come newest sprint first, each once, and the
     /// Sprint column names the old sprint a task was last in. The velocity chart closes the page once
     /// there are three sprints to compare.
     private func pastSprints(_ builder: inout TaskTableBuilder) {
         let past = store.pastSprints()
-        guard !past.isEmpty else { return }
+        guard !past.isEmpty else {
+            builder.append(.notice(id: "no-history", text: "No completed sprints yet.", action: nil))
+            return
+        }
         let key = TasksViewModel.pastSprintsGroupKey
         let entries = store.pastSprintTasks(in: scope)
         let sprintOf = Dictionary(entries.map { ($0.task.id, $0.sprint) }, uniquingKeysWith: { first, _ in first })
@@ -195,7 +214,7 @@ struct SprintPlanView: View {
             showProject: scope.projectId == nil,
             drop: nil,
             open: !model.isCollapsed(key),
-            gap: 24,
+            gap: 0,
             sortable: true,
             display: { task in
                 var row = display(task)
@@ -236,12 +255,6 @@ struct SprintPlanView: View {
             sortable: true,
             display: RowDisplay.maker(store: store, model: model, scores: true)
         )
-    }
-
-    private func backlog(_ builder: inout TaskTableBuilder, gap: CGFloat) {
-        group(&builder, .backlog, title: "Backlog", hint: "",
-              empty: "No ideas parked for later. Drag tasks here, or pick Backlog on the New task field's sprint chip.", gap: gap,
-              liveHint: .sprintLoad(scope: scope, slot: .backlog), composerIsDefault: gap == 0)
     }
 
     private func group(_ builder: inout TaskTableBuilder, _ slot: SprintSlot, title: String, hint: String, empty: String, gap: CGFloat,
@@ -353,7 +366,9 @@ extension RowDisplay {
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
                 quickAction: today && !task.isClosed
                     && (store.isOverdue(task, now: now) || store.isDueToday(task, now: now) || store.isInFocus(task, now: now))
-                    ? .tomorrow : nil,
+                    ? .tomorrow
+                    // A project's backlog: one click puts a task in the sprint
+                    : scores && model.sprintPlanBacklogFirst && !task.isClosed && task.sprintSlot == .backlog ? .addToSprint : nil,
                 score: scores && !task.isClosed ? store.nextBestScore(task, behind: behind, now: now) : nil,
                 type: task.typeId.flatMap { types[$0] },
                 impact: RowImpact(value: task.impact ?? projectImpact[task.projectId] ?? ImpactScale.neutral,

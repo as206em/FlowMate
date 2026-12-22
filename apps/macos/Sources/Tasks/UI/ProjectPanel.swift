@@ -176,7 +176,7 @@ private struct ProjectInspector: View {
                     .font(.system(size: 12))
                     .foregroundColor(Focus.text3)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Open Sprints") { model.showSprints(of: project.id) }
+                Button("Open Sprints") { model.showSprints() }
                     .buttonStyle(.focus(.ghost))
                     .padding(.top, 2)
             }

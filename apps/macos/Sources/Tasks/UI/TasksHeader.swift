@@ -151,8 +151,13 @@ private struct CollapseAllButton: View {
     let keys: [String]
 
     var body: some View {
+        // Nothing to do "all" of with a single group
+        if keys.count > 1 { button }
+    }
+
+    private var button: some View {
         let allCollapsed = keys.allSatisfy(model.isCollapsed)
-        FocusIconButton(
+        return FocusIconButton(
             systemName: allCollapsed ? "arrow.up.and.line.horizontal.and.arrow.down" : "arrow.down.and.line.horizontal.and.arrow.up",
             label: allCollapsed ? "Expand all groups" : "Collapse all groups"
         ) { model.setGroups(keys, collapsed: !allCollapsed) }
@@ -297,6 +302,13 @@ struct SprintMenu: View {
             SprintMixSection(scope: scope)
             FocusDivider()
             HStack(spacing: 8) {
+                Button("History") {
+                    close()
+                    model.tab = .list
+                    model.showingSprintHistory = true
+                }
+                .buttonStyle(.focus(.ghost))
+                .help("Old sprints and velocity")
                 Button("Plan sprints") { planning = true }
                     .buttonStyle(.focus(.ghost))
                     .popover(isPresented: $planning, arrowEdge: .bottom) { SprintPlanner() }
