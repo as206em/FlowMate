@@ -224,11 +224,32 @@ final class TasksViewModel: ObservableObject {
 
     /// The tasks grouped by Sprint: the sprint plan (sprint card, active, next, later
     /// sprints, backlog and, in a project, past sprints) instead of plain groups.
-    var showsSprintPlan: Bool { !scope.isToday && effectiveTab == .list && grouping == .sprint }
+    var showsSprintPlan: Bool { !scope.isToday && effectiveTab == .list && (grouping == .sprint || showingSprintHistory) }
 
-    /// In a project the sprint plan starts with the Backlog, open, and the sprints follow, closed
-    /// (each screen opens with only its first group open, `openOnlyFirstGroup`).
+    /// A project's sprint plan is its Backlog; All projects' is the sprint.
     var sprintPlanBacklogFirst: Bool { scope.projectId != nil }
+
+    /// The Sprints page shows the sprints after the active one ("Next") instead of this one.
+    @Published var sprintPlanShowsNext = false {
+        didSet { if sprintPlanShowsNext != oldValue { clearSelection() } }
+    }
+    /// The Sprints page shows the old sprints and velocity (sprint menu › History).
+    @Published var showingSprintHistory = false {
+        didSet { if showingSprintHistory != oldValue { clearSelection() } }
+    }
+
+    /// The sprint plan's groups on screen, top to bottom. A search or filter brings every group back.
+    func sprintPlanKeys(_ store: TaskStore) -> [String] {
+        if showingSprintHistory { return [Self.pastSprintsGroupKey] }
+        let active = Self.sprintGroupKey(.active), next = Self.sprintGroupKey(.next)
+        let backlog = Self.sprintGroupKey(.backlog)
+        let later = store.upcomingSprints().filter { $0.ahead > 1 }.map { Self.upcomingGroupKey($0.ahead) }
+        if !filter.isEmpty {
+            return sprintPlanBacklogFirst ? [backlog, active, next] + later : [active, next] + later + [backlog]
+        }
+        if sprintPlanBacklogFirst { return [backlog] }
+        return sprintPlanShowsNext ? [next] + later : [active]
+    }
 
     // MARK: - Per-project settings the views follow
 
@@ -266,6 +287,8 @@ final class TasksViewModel: ObservableObject {
     func select(_ scope: TaskScope) {
         let remembered = tabByScope[scope.key] ?? tab
         activeViewId = nil
+        sprintPlanShowsNext = false
+        showingSprintHistory = false
         self.scope = scope
         // Today has no tabs: the tab stays for the next scope
         if !scope.isToday { tab = Self.tab(remembered, in: scope) }
@@ -359,6 +382,13 @@ final class TasksViewModel: ObservableObject {
         select(projectId.map { .project($0) } ?? .all)
         tab = .list
         if scopeUsesSprints { options.grouping = .sprint }
+    }
+
+    /// The old sprints and velocity, on the All projects sprint page. The stored grouping is left alone.
+    func showSprintHistory() {
+        select(.all)
+        tab = .list
+        showingSprintHistory = true
     }
 
     /// The sidebar's items top to bottom: Today, All projects, the saved views and each project
@@ -500,7 +530,7 @@ final class TasksViewModel: ObservableObject {
 
     /// After a change, forgets selected tasks that left the screen (moved to another project or
     /// filtered out), so the bulk bar goes once nothing it acts on is shown. Tasks in collapsed
-    /// groups and past sprints are still on screen. Tabs without task rows keep the selection.
+    /// groups are still on screen. Tabs without task rows keep the selection.
     func pruneSelectionToView(_ store: TaskStore) {
         guard isMultiSelecting else { return }
         var shown: Set<UUID>
@@ -511,9 +541,6 @@ final class TasksViewModel: ObservableObject {
             case .overview, .roadmap, .principles: return
             case .list:
                 shown = Set(visibleTasks(store, includingCollapsed: true).map(\.id))
-                if showsSprintPlan {
-                    for sprint in store.pastSprints() { shown.formUnion(sprintPlanTasks(store.tasks(of: sprint, in: scope), store: store).map(\.id)) }
-                }
             }
         }
         keepSelected(selectedTaskIds.filter { store.task($0) != nil && shown.contains($0) })
@@ -547,13 +574,7 @@ final class TasksViewModel: ObservableObject {
         }
         switch effectiveTab {
         case .list where showsSprintPlan:
-            let upcoming = store.upcomingSprints().filter { $0.ahead > 1 }.map { Self.upcomingGroupKey($0.ahead) }
-            if sprintPlanBacklogFirst {
-                let past = store.pastSprints().isEmpty ? [] : [Self.pastSprintsGroupKey]
-                return [Self.sprintGroupKey(.backlog), Self.sprintGroupKey(.active),
-                        Self.sprintGroupKey(.next)] + upcoming + past
-            }
-            return Self.sprintSlots.map(Self.sprintGroupKey) + upcoming
+            return sprintPlanKeys(store)
         case .list:
             // The keys only: group without sorting
             let filter = appliedFilter
@@ -566,12 +587,14 @@ final class TasksViewModel: ObservableObject {
     }
 
     /// Identifies the screen on show; it changes whenever a different one opens.
-    var screenKey: String { "\(scope.key)|\(activeViewId?.uuidString ?? "")|\(effectiveTab.rawValue)" }
+    var screenKey: String { "\(scope.key)|\(activeViewId?.uuidString ?? "")|\(effectiveTab.rawValue)|\(sprintPlanShowsNext)|\(showingSprintHistory)" }
 
     /// A screen opens with its first group open and the rest closed.
     func openOnlyFirstGroup(_ store: TaskStore) {
         guard store.isLoaded, let keys = collapsibleGroupKeys(store), !keys.isEmpty else { return }
-        for (index, key) in keys.enumerated() { setGroups([key], collapsed: index != 0) }
+        // A filtered sprint plan (a saved view, say) opens everything, so no match is hidden
+        let openAll = showsSprintPlan && !filter.isEmpty
+        for (index, key) in keys.enumerated() { setGroups([key], collapsed: !openAll && index != 0) }
     }
 
     /// Collapses or expands these groups at once.
@@ -615,6 +638,15 @@ final class TasksViewModel: ObservableObject {
         }
         set {
             var newValue = newValue
+            let old = options
+            // A new search, filter or grouping is about current tasks: leave History
+            if newValue.grouping != old.grouping || (newValue.filter != old.filter && !newValue.filter.isEmpty) {
+                showingSprintHistory = false
+            }
+            // Matches must be on screen: open the sprint groups as a filter starts
+            if old.filter.isEmpty, !newValue.filter.isEmpty {
+                collapsedGroups = collapsedGroups.filter { !$0.hasPrefix("slot-") && !$0.hasPrefix("upcoming-") }
+            }
             if sharesProjectGrouping {
                 var shared = TaskViewOptions.standard
                 shared.grouping = newValue.grouping
@@ -722,26 +754,24 @@ final class TasksViewModel: ObservableObject {
     /// A sprint planned further ahead than the next one (ahead 2 or more)
     static func upcomingGroupKey(_ ahead: Int) -> String { "upcoming-\(ahead)" }
 
-    /// The sprint plan's groups top to bottom, open ones only: active, next, later sprints, backlog
-    /// (in a project the backlog comes first).
+    /// The sprint plan's groups top to bottom, open ones only (see `sprintPlanKeys`).
     func sprintGroupTasks(_ store: TaskStore, includingCollapsed: Bool = false) -> [[TaskItem]] {
         sprintGroups(store, includingCollapsed: includingCollapsed).map(\.tasks)
     }
 
     /// The sprint plan's groups with their keys (see `sprintGroupTasks`).
     func sprintGroups(_ store: TaskStore, includingCollapsed: Bool = false) -> [(key: String, tasks: [TaskItem])] {
-        func group(_ key: String, _ tasks: [TaskItem]) -> (key: String, tasks: [TaskItem]) {
-            (key, sortedForGroup(sprintPlanTasks(tasks, store: store), key, store: store))
+        func tasks(_ key: String) -> [TaskItem] {
+            if key == Self.pastSprintsGroupKey { return store.pastSprintTasks(in: scope).map(\.task) }
+            if let slot = Self.sprintSlots.first(where: { Self.sprintGroupKey($0) == key }) {
+                return store.sprintTasks(slot: slot, in: scope)
+            }
+            let later = store.upcomingSprints().first { Self.upcomingGroupKey($0.ahead) == key }
+            return later.map { store.sprintTasks(ahead: $0.ahead, in: scope) } ?? []
         }
-        let backlog = group(Self.sprintGroupKey(.backlog), store.sprintTasks(slot: .backlog, in: scope))
-        var groups = sprintPlanBacklogFirst ? [backlog] : []
-        groups.append(group(Self.sprintGroupKey(.active), store.sprintTasks(slot: .active, in: scope)))
-        groups.append(group(Self.sprintGroupKey(.next), store.sprintTasks(slot: .next, in: scope)))
-        for sprint in store.upcomingSprints() where sprint.ahead > 1 {
-            groups.append(group(Self.upcomingGroupKey(sprint.ahead), store.sprintTasks(ahead: sprint.ahead, in: scope)))
-        }
-        if !sprintPlanBacklogFirst { groups.append(backlog) }
-        return groups.filter { includingCollapsed || !isCollapsed($0.key) }
+        return sprintPlanKeys(store)
+            .filter { includingCollapsed || !isCollapsed($0) }
+            .map { ($0, sortedForGroup(sprintPlanTasks(tasks($0), store: store), $0, store: store)) }
     }
 
     /// Every task the current view shows, top to bottom, skipping collapsed groups.
@@ -1140,7 +1170,8 @@ final class TasksViewModel: ObservableObject {
         if scope.isToday { return Self.listComposerKey(Self.todayKey) }
         switch effectiveTab {
         case .list where showsSprintPlan:
-            return Self.listComposerKey(Self.sprintGroupKey(sprintPlanBacklogFirst ? .backlog : .active))
+            // History takes no new tasks
+            return showingSprintHistory ? nil : sprintPlanKeys(store).first.map(Self.listComposerKey)
         case .list:
             guard let group = listGroups(store).first(where: \.acceptsDrop) else { return nil }
             return Self.listComposerKey(group.id)
@@ -1156,6 +1187,7 @@ final class TasksViewModel: ObservableObject {
     func startNewTask(_ store: TaskStore) {
         closePanel()
         if !effectiveTab.showsTasks, !scope.isToday { tab = .list }
+        showingSprintHistory = false
         if let key = defaultComposerKey(store) {
             let group = String(key.dropFirst("composer-".count))
             if isCollapsed(group) { toggleGroup(group) }

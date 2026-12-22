@@ -283,6 +283,7 @@ extension TasksViewModel {
         case .showOverdue:
             if scope.isToday { select(.all) }
             if !showsFilterBar { tab = .list }
+            showingSprintHistory = false
             closePanel()
             var filter = self.filter
             filter.due = [.overdue]

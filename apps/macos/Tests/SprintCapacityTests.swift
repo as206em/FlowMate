@@ -453,28 +453,42 @@ final class SprintCapacityTests: XCTestCase {
         XCTAssertEqual(store.project(pid)?.newTaskExpectedMinutes, 60)
     }
 
-    func testProjectSprintPlanOpensOnTheBacklogWithSprintsClosed() async {
+    func testEachSprintScreenShowsOneThing() async {
         let (store, pid) = await makeStore()
         let later = task(store, pid, "Later", slot: .backlog, minutes: 60)
         let now1 = task(store, pid, "Now", slot: .active, minutes: 60)
+        let after = task(store, pid, "After", slot: .next, minutes: 60)
         let model = TasksViewModel()
         model.syncProjects(store)
+
+        // A project: its backlog only
         model.select(.project(pid))
         XCTAssertTrue(model.showsSprintPlan)
-        let keys = model.collapsibleGroupKeys(store)!
-        XCTAssertEqual(keys.first, TasksViewModel.sprintGroupKey(.backlog))
+        XCTAssertEqual(model.collapsibleGroupKeys(store), [TasksViewModel.sprintGroupKey(.backlog)])
         model.openOnlyFirstGroup(store)
-        XCTAssertFalse(model.isCollapsed(TasksViewModel.sprintGroupKey(.backlog)))
-        XCTAssertTrue(model.isCollapsed(TasksViewModel.sprintGroupKey(.active)))
-        XCTAssertTrue(model.isCollapsed(TasksViewModel.sprintGroupKey(.next)))
-        XCTAssertEqual(model.visibleTasks(store).map(\.id), [later], "only the backlog is open")
+        XCTAssertEqual(model.visibleTasks(store).map(\.id), [later])
         XCTAssertEqual(model.defaultComposerKey(store), TasksViewModel.listComposerKey(TasksViewModel.sprintGroupKey(.backlog)))
 
-        // All projects keeps the active sprint first
+        // A search brings the sprints back
+        model.filter.query = "o"
+        XCTAssertEqual(model.collapsibleGroupKeys(store)?.count, 3)
+        model.filter.query = ""
+
+        // All projects: this sprint, or what comes after it
         model.select(.all)
-        XCTAssertEqual(model.collapsibleGroupKeys(store)?.first, TasksViewModel.sprintGroupKey(.active))
+        model.tab = .list
         model.openOnlyFirstGroup(store)
         XCTAssertEqual(model.visibleTasks(store).map(\.id), [now1])
+        model.sprintPlanShowsNext = true
+        model.openOnlyFirstGroup(store)
+        XCTAssertEqual(model.visibleTasks(store).map(\.id), [after])
+
+        // History takes no new tasks, and leaving the screen closes it
+        model.showingSprintHistory = true
+        XCTAssertNil(model.defaultComposerKey(store))
+        model.select(.project(pid))
+        XCTAssertFalse(model.showingSprintHistory)
+        XCTAssertFalse(model.sprintPlanShowsNext)
     }
 
     func testProjectsShareTheirGroupingAndShowSprintsGroupsBySprint() async {

@@ -69,16 +69,20 @@ struct RowLabel: Equatable {
 enum RowQuickAction: Equatable {
     /// Today: move the due date (and the pin) to tomorrow
     case tomorrow
+    /// A project's backlog: move the task into the active sprint
+    case addToSprint
 
     var title: String {
         switch self {
         case .tomorrow: return "→ Tomorrow"
+        case .addToSprint: return "+ Sprint"
         }
     }
 
     var help: String {
         switch self {
         case .tomorrow: return "Not today: move it to tomorrow"
+        case .addToSprint: return "Add to the current sprint"
         }
     }
 }
